@@ -1166,6 +1166,16 @@ tr.pg-del .pg-in { text-decoration: line-through; color: var(--text3); }
     <div class="modal-footer"><button class="btn" onclick="cerrarModales()">Cancelar</button></div>
   </div>
 </div>
+<div class="modal-backdrop" id="modal-vista-boleta">
+  <div class="modal" style="max-width:980px;width:96vw">
+    <h3 id="vista-boleta-titulo">Vista previa</h3>
+    <div id="vista-boleta" style="background:#fff;color:#000;padding:10px;overflow:auto;max-height:68vh;border:1px solid var(--border);border-radius:var(--radius)"></div>
+    <div class="modal-footer">
+      <button class="btn" onclick="cerrarModales()">Cerrar</button>
+      <button class="btn btn-green" id="vista-boleta-imprimir">🖨️ Imprimir (la pasa a Pendiente de entrega)</button>
+    </div>
+  </div>
+</div>
 <div class="modal-backdrop" id="modal-pase">
   <div class="modal" style="max-width:420px">
     <h3>🔁 Pasar plata entre efectivo y transferencia</h3>
@@ -4247,6 +4257,7 @@ function renderPresupuestos(){
       <td style="white-space:nowrap">
         ${(rolActual==='admin'&&(p.pagos||[]).length)?'<button class="btn btn-sm" onclick="abrirModalPago('+i+')" title="Ver los pagos de la boleta y cancelar uno">💳 Pagos</button> ':''}
         <button class="btn btn-sm" onclick="editarPresupuesto(${i})">✏️ Editar</button>
+        <button class="btn btn-sm" onclick="vistaPreviaBoleta(${i})" title="Ver cómo queda la boleta sin imprimirla (no pasa a Pendiente de entrega)">👁️</button>
         <button class="btn btn-sm btn-green" onclick="imprimirPresupuesto(${i})">🖨️ Imprimir</button>
         <button class="btn btn-sm btn-danger" onclick="eliminarPresupuesto(${i})">🗑️</button>
       </td>
@@ -4272,12 +4283,28 @@ function ajustarTextoImpresion(){
 }
 
 function imprimirPresupuesto(idx){
-  const p=db.presupuestos[idx], cfg=db.config;
+  const p=db.presupuestos[idx];
+  if(!p) return;
   if(!p.impreso){
     p.impreso=true; p.fecha_impresion=new Date().toISOString();
     try{ guardar(); }catch(e){}
     try{ renderEntrega(); renderPresupuestos(); }catch(e){}
   }
+  document.getElementById('print-area').innerHTML = construirHojasBoleta(p);
+  ajustarTextoImpresion();
+  window.print();
+}
+// Vista previa: muestra la boleta tal cual saldria impresa, SIN marcarla como impresa (no pasa a Pendiente de entrega)
+function vistaPreviaBoleta(idx){
+  const p=db.presupuestos[idx];
+  if(!p) return;
+  document.getElementById('vista-boleta-titulo').textContent = 'Vista previa — boleta #' + p.numero + (p.cliente ? ' · ' + p.cliente.nombre : '') + (p.impreso ? '' : ' (todavía sin imprimir)');
+  document.getElementById('vista-boleta').innerHTML = construirHojasBoleta(p);
+  document.getElementById('vista-boleta-imprimir').onclick = function(){ cerrarModales(); imprimirPresupuesto(idx); };
+  document.getElementById('modal-vista-boleta').classList.add('open');
+}
+function construirHojasBoleta(p){
+  const cfg=db.config;
   const empresa=cfg.nombre||'Distribuidora HAP';
   const numStr=String(p.numero).padStart(6,'0');
   const fechaFmt=p.fecha?new Date(p.fecha+'T12:00:00').toLocaleDateString('es-AR'):'';
@@ -4362,9 +4389,7 @@ function imprimirPresupuesto(idx){
   for(let pg = 0; pg < paginas; pg++){
     hojas += '<div class="presup-hoja"' + (pg < paginas - 1 ? ' style="page-break-after:always"' : '') + '>' + bloque(true, pg) + '<div class="divider-cut"></div>' + bloque(false, pg) + '</div>';
   }
-  document.getElementById('print-area').innerHTML = hojas;
-  ajustarTextoImpresion();
-  window.print();
+  return hojas;
 }
 
 // ---- DASHBOARD ----

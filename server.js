@@ -134,6 +134,7 @@ tbody tr:hover td { background: var(--bg); }
 .total-row { display: flex; justify-content: space-between; padding: 3px 0; font-size: 13px; color: var(--text2); }
 .total-row.main { font-size: 16px; font-weight: 700; color: var(--text); padding-top: 6px; margin-top: 4px; border-top: 1px solid var(--border); }
 #print-area { display: none; }
+#vista-boleta .presup-hoja { height: 154.5mm; }
 
 /* ===== LOGIN ===== */
 #login-screen { display:flex; align-items:center; justify-content:center; min-height:100vh; background:var(--bg); }
@@ -1193,7 +1194,8 @@ tr.pg-del .pg-in { text-decoration: line-through; color: var(--text3); }
 <div class="modal-backdrop" id="modal-vista-boleta">
   <div class="modal" style="max-width:980px;width:96vw">
     <h3 id="vista-boleta-titulo">Vista previa</h3>
-    <div id="vista-boleta" style="background:#fff;color:#000;padding:10px;overflow:auto;max-height:68vh;border:1px solid var(--border);border-radius:var(--radius)"></div>
+    <div style="display:flex;gap:6px;align-items:center;margin-bottom:8px;font-size:13px"><span>Tamaño:</span><button class="btn btn-sm" onclick="vistaZoomCambiar(-0.1)" title="Achicar">➖</button><span id="vista-zoom-label" style="min-width:40px;text-align:center">100%</span><button class="btn btn-sm" onclick="vistaZoomCambiar(0.1)" title="Agrandar">➕</button><button class="btn btn-sm" onclick="vistaZoomAjustar()" title="Se ve toda la boleta de una vez">Ajustar</button></div>
+    <div id="vista-boleta" style="background:#fff;color:#000;padding:10px;overflow:auto;height:58vh;border:1px solid var(--border);border-radius:var(--radius)"><div id="vista-boleta-inner" style="width:820px"></div></div>
     <div class="modal-footer">
       <button class="btn" onclick="cerrarModales()">Cerrar</button>
       <button class="btn btn-green" id="vista-boleta-imprimir">🖨️ Imprimir (la pasa a Pendiente de entrega)</button>
@@ -4276,10 +4278,28 @@ function vistaPreviaBoleta(idx){
   const p=db.presupuestos[idx];
   if(!p) return;
   document.getElementById('vista-boleta-titulo').textContent = 'Vista previa — boleta #' + p.numero + (p.cliente ? ' · ' + p.cliente.nombre : '') + (p.impreso ? '' : ' (todavía sin imprimir)');
-  document.getElementById('vista-boleta').innerHTML = construirHojasBoleta(p);
+  document.getElementById('vista-boleta-inner').innerHTML = construirHojasBoleta(p);
   document.getElementById('vista-boleta-imprimir').onclick = function(){ cerrarModales(); imprimirPresupuesto(idx); };
   document.getElementById('modal-vista-boleta').classList.add('open');
+  vistaZoomAjustar();
 }
+// tamaño de la vista previa: por defecto se ajusta para que se vea toda la boleta (ideal para sacarle una foto)
+var vistaZoom = 1;
+function vistaZoomAplicar(){
+  var inner = document.getElementById('vista-boleta-inner'); if(!inner) return;
+  inner.style.zoom = vistaZoom;
+  var l = document.getElementById('vista-zoom-label'); if(l) l.textContent = Math.round(vistaZoom * 100) + '%';
+}
+function vistaZoomAjustar(){
+  var cont = document.getElementById('vista-boleta'), inner = document.getElementById('vista-boleta-inner');
+  if(!cont || !inner) return;
+  inner.style.zoom = 1;
+  var w = inner.scrollWidth || 820, h = inner.scrollHeight || 600;
+  var z = Math.min(1, (cont.clientWidth - 24) / w, (cont.clientHeight - 24) / h);
+  vistaZoom = Math.max(0.3, Math.floor(z * 20) / 20);
+  vistaZoomAplicar();
+}
+function vistaZoomCambiar(d){ vistaZoom = Math.min(1.5, Math.max(0.3, Math.round((vistaZoom + d) * 100) / 100)); vistaZoomAplicar(); }
 function construirHojasBoleta(p){
   const cfg=db.config;
   const empresa=cfg.nombre||'Distribuidora HAP';

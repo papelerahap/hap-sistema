@@ -624,6 +624,50 @@ tr.pg-del .pg-in { text-decoration: line-through; color: var(--text3); }
         <p style="font-size:12px;color:var(--text3);margin-top:8px">Tips: marcá varios productos (con Shift podés marcar un rango) y poné el mismo costo a todos de una vez. También podés copiar una columna de precios desde Excel y pegarla en la primera celda de "Nuevo costo": se completa hacia abajo. Las celdas vacías no cambian el costo que ya tenía el producto.</p>
       </div>
 
+      <!-- Sub: planilla de stock de un proveedor -->
+      <div id="sub-planilla-stock" style="display:none">
+        <div class="card" style="margin-bottom:1rem">
+          <div class="card-body" style="display:flex;gap:12px;align-items:center;flex-wrap:wrap">
+            <div style="font-size:16px;font-weight:700" id="stk-titulo">Planilla de stock</div>
+            <div style="flex:1;min-width:180px">
+              <input type="text" id="stk-filtro" class="inp" placeholder="Buscar producto o código..." oninput="stFiltrar()" style="width:100%">
+            </div>
+            <label style="font-size:13px;color:var(--text2);display:flex;align-items:center;gap:6px;cursor:pointer">
+              <input type="checkbox" id="stk-solobajo" onchange="stFiltrar()"> Solo stock bajo o sin stock
+            </label>
+            <button class="btn" onclick="cerrarPlanillaStock()">← Volver</button>
+          </div>
+        </div>
+        <div class="card" style="margin-bottom:1rem">
+          <div class="card-body" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+            <label style="font-size:13px;display:flex;align-items:center;gap:5px;cursor:pointer"><input type="radio" name="stk-modo" value="contar" checked onchange="stCambioModo()"> <strong>Contar</strong> (el número que escribo es el stock real)</label>
+            <label style="font-size:13px;display:flex;align-items:center;gap:5px;cursor:pointer"><input type="radio" name="stk-modo" value="sumar" onchange="stCambioModo()"> <strong>Ingreso</strong> (lo que escribo se suma al stock)</label>
+          </div>
+        </div>
+        <div class="card" style="margin-bottom:1rem">
+          <div class="card-body" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+            <span style="font-size:13px;color:var(--text2)"><strong id="stk-selcount">0</strong> seleccionados</span>
+            <span style="font-size:13px;color:var(--text2)">Mismo valor para los seleccionados:</span>
+            <input type="text" inputmode="decimal" id="stk-igual" class="inp" style="width:100px;text-align:right" placeholder="0" onkeydown="if(event.key==='Enter') stAplicarIgual()">
+            <button class="btn btn-sm" onclick="stAplicarIgual()">Aplicar</button>
+            <span style="flex:1"></span>
+            <span id="stk-cambios" style="font-size:13px;color:var(--text2)">Sin cambios</span>
+            <button class="btn btn-primary" id="stk-guardar" onclick="guardarPlanillaStock()">💾 Guardar todo</button>
+          </div>
+        </div>
+        <div class="card">
+          <table>
+            <thead><tr>
+              <th style="width:36px"><input type="checkbox" id="stk-todos" onchange="stSelTodos(this.checked)"></th>
+              <th>Código</th><th>Producto</th><th>Medida</th>
+              <th style="text-align:right">Stock actual</th><th style="text-align:right" id="stk-th-nuevo">Stock real contado</th><th style="text-align:right">Quedaría</th>
+            </tr></thead>
+            <tbody id="tabla-stk"></tbody>
+          </table>
+        </div>
+        <p style="font-size:12px;color:var(--text3);margin-top:8px">Tips: en <strong>Contar</strong> escribís lo que hay realmente y el stock pasa a ese número; en <strong>Ingreso</strong> escribís lo que llegó y se suma. Las celdas vacías no cambian nada. Con Enter o las flechas bajás de fila, y podés copiar una columna de Excel y pegarla en la primera celda.</p>
+      </div>
+
       <!-- Sub: cuenta corriente de un proveedor -->
       <div id="sub-cuenta" style="display:none">
         <div class="card" style="margin-bottom:1rem">
@@ -5915,11 +5959,170 @@ function cerrarPlanilla(){
   renderProveedores();
 }
 
+// ---- PLANILLA DE STOCK DE UN PROVEEDOR (igual a la de costos, pero para el stock) ----
+var stProv = null, stItems = [], stSucia = false, stUltimoCheck = null;
+function stModo(){ var r = document.querySelector('input[name="stk-modo"]:checked'); return r ? r.value : 'contar'; }
+function stNum(n){ return String(Math.round((n || 0) * 1000) / 1000).replace('.', ','); }
+function stProducto(k){ return db.productos.find(function(p){ return p.nombre === stItems[k]; }); }
+function stVisibles(){
+  return Array.prototype.slice.call(document.querySelectorAll('#tabla-stk tr[data-k]'))
+    .filter(function(tr){ return tr.style.display !== 'none'; })
+    .map(function(tr){ return parseInt(tr.getAttribute('data-k'), 10); });
+}
+function abrirPlanillaStock(provIdx){
+  if(!puedeCostos()) return;
+  var prov = db.proveedores[provIdx]; if(!prov) return;
+  stProv = prov.nombre; stSucia = false; stUltimoCheck = null;
+  document.getElementById('stk-filtro').value = ''; document.getElementById('stk-solobajo').checked = false; document.getElementById('stk-igual').value = '';
+  document.querySelector('input[name="stk-modo"][value="contar"]').checked = true;
+  showSubseccion('sub-planilla-stock');
+  renderPlanillaStock();
+}
+function renderPlanillaStock(){
+  var prods = db.productos.filter(function(p){ return (p.proveedor || '').toLowerCase() === stProv.toLowerCase(); });
+  stItems = prods.map(function(p){ return p.nombre; });
+  document.getElementById('stk-titulo').textContent = '📋 Stock de ' + stProv + ' (' + prods.length + ' productos)';
+  document.getElementById('stk-th-nuevo').textContent = stModo() === 'sumar' ? 'Ingreso (+)' : 'Stock real contado';
+  var t = document.getElementById('tabla-stk');
+  if(!prods.length){ t.innerHTML = '<tr class="empty-row"><td colspan="7">Este proveedor no tiene productos asignados</td></tr>'; stCambio(); return; }
+  t.innerHTML = prods.map(function(p, k){
+    var bajo = (p.stock || 0) <= 0 ? 'color:var(--red)' : ((p.stock || 0) <= (p.minimo || 0) ? 'color:var(--amber)' : '');
+    return '<tr data-k="' + k + '">' +
+      '<td><input type="checkbox" class="stk-chk" onclick="stClick(event,' + k + ')"></td>' +
+      '<td style="font-size:12px;color:var(--text2)">' + (p.codigo || '—') + '</td>' +
+      '<td><strong>' + p.nombre + '</strong></td>' +
+      '<td style="font-size:12px;color:var(--text2)">' + (p.medida || '—') + '</td>' +
+      '<td style="text-align:right;font-weight:600;' + bajo + '" id="stk-actual-' + k + '">' + stNum(p.stock) + '</td>' +
+      '<td style="text-align:right"><input type="text" inputmode="decimal" class="inp" id="stk-in-' + k + '" value="" placeholder="—" style="width:100px;text-align:right" oninput="stCambio()" onpaste="stPegar(event,' + k + ')" onkeydown="stTecla(event,' + k + ')"></td>' +
+      '<td style="text-align:right;color:var(--text2)" id="stk-quedaria-' + k + '">—</td>' +
+    '</tr>';
+  }).join('');
+  stSelCount(); stCambio();
+}
+function stCambioModo(){
+  var hay = false;
+  for(var k = 0; k < stItems.length; k++){ var i = document.getElementById('stk-in-' + k); if(i && i.value.trim() !== '') hay = true; }
+  if(hay && !confirm('Al cambiar de modo se borran los números que escribiste. ¿Seguir?')){
+    document.querySelector('input[name="stk-modo"][value="' + (stModo() === 'sumar' ? 'contar' : 'sumar') + '"]').checked = true; return;
+  }
+  renderPlanillaStock();
+}
+// resultado de cada fila segun el modo; null = sin cambio
+function stResultado(k){
+  var inp = document.getElementById('stk-in-' + k), p = stProducto(k);
+  if(!inp || !p) return null;
+  var v = parseCosto(inp.value); if(v === null) return null;
+  var actual = parseFloat(p.stock) || 0;
+  var nuevo = stModo() === 'sumar' ? Math.round((actual + v) * 1000) / 1000 : Math.round(v * 1000) / 1000;
+  return Math.abs(nuevo - actual) > 0.0005 ? nuevo : null;
+}
+function stCambio(){
+  var n = 0;
+  for(var k = 0; k < stItems.length; k++){
+    var inp = document.getElementById('stk-in-' + k); if(!inp) continue;
+    var r = stResultado(k), q = document.getElementById('stk-quedaria-' + k);
+    if(r !== null) n++;
+    inp.style.background = r !== null ? 'var(--amber-light)' : '';
+    inp.style.borderColor = (inp.value.trim() !== '' && parseCosto(inp.value) === null) ? 'var(--red)' : '';
+    if(q){ q.textContent = r !== null ? stNum(r) : '—'; q.style.fontWeight = r !== null ? '700' : ''; }
+  }
+  stSucia = n > 0;
+  var lab = document.getElementById('stk-cambios');
+  if(lab){ lab.style.color = n > 0 ? 'var(--amber)' : 'var(--text2)'; lab.textContent = n === 0 ? 'Sin cambios' : (n + (n === 1 ? ' cambio sin guardar' : ' cambios sin guardar')); }
+  return n;
+}
+function stTecla(e, k){
+  var vis = stVisibles(), pos = vis.indexOf(k), dest = null;
+  if(e.key === 'Enter' || e.key === 'ArrowDown') dest = vis[pos + 1];
+  else if(e.key === 'ArrowUp') dest = vis[pos - 1];
+  else return;
+  e.preventDefault();
+  if(dest !== null && dest !== undefined){ var nx = document.getElementById('stk-in-' + dest); if(nx){ nx.focus(); nx.select(); } }
+}
+function stPegar(e, k){
+  var cd = e.clipboardData || window.clipboardData, txt = cd ? cd.getData('text') : '';
+  var lines = txt.split(PL_NL).map(function(l){ return l.split(PL_CR).join(''); });
+  while(lines.length && lines[lines.length - 1] === '') lines.pop();
+  if(lines.length <= 1) return;
+  e.preventDefault();
+  var vis = stVisibles(), start = vis.indexOf(k), puestos = 0;
+  lines.forEach(function(l, i){
+    var kk = vis[start + i]; if(kk === undefined) return;
+    var cells = l.split(String.fromCharCode(9)), v = parseCosto(cells[cells.length - 1]);
+    if(v === null) return;
+    document.getElementById('stk-in-' + kk).value = stNum(v); puestos++;
+  });
+  stCambio();
+  var lab = document.getElementById('stk-cambios'); lab.textContent = lab.textContent + ' · pegados ' + puestos + ' valores';
+}
+function stSelCount(){ document.getElementById('stk-selcount').textContent = document.querySelectorAll('#tabla-stk .stk-chk:checked').length; }
+function stClick(e, k){
+  var on = e.target.checked;
+  if(e.shiftKey && stUltimoCheck !== null){
+    var vis = stVisibles(), a = vis.indexOf(stUltimoCheck), b = vis.indexOf(k);
+    if(a > -1 && b > -1){
+      for(var i = Math.min(a, b); i <= Math.max(a, b); i++){ var c = document.querySelector('#tabla-stk tr[data-k="' + vis[i] + '"] .stk-chk'); if(c) c.checked = on; }
+    }
+  }
+  stUltimoCheck = k; stSelCount();
+}
+function stSelTodos(on){
+  stVisibles().forEach(function(k){ var c = document.querySelector('#tabla-stk tr[data-k="' + k + '"] .stk-chk'); if(c) c.checked = on; });
+  stSelCount();
+}
+function stFiltrar(){
+  var q = document.getElementById('stk-filtro').value.toLowerCase().trim(), soloBajo = document.getElementById('stk-solobajo').checked;
+  Array.prototype.slice.call(document.querySelectorAll('#tabla-stk tr[data-k]')).forEach(function(tr){
+    var k = parseInt(tr.getAttribute('data-k'), 10), p = stProducto(k);
+    var txt = p ? ((p.nombre || '') + ' ' + (p.medida || '') + ' ' + (p.codigo || '')).toLowerCase() : '';
+    var ver = (!q || txt.indexOf(q) > -1) && (!soloBajo || (p && (p.stock || 0) <= (p.minimo || 0)));
+    tr.style.display = ver ? '' : 'none';
+    if(!ver){ var c = tr.querySelector('.stk-chk'); if(c) c.checked = false; }
+  });
+  document.getElementById('stk-todos').checked = false; stUltimoCheck = null; stSelCount();
+}
+function stAplicarIgual(){
+  var v = parseCosto(document.getElementById('stk-igual').value);
+  if(v === null){ alert('Ingresá un número válido'); return; }
+  var marcados = Array.prototype.slice.call(document.querySelectorAll('#tabla-stk .stk-chk:checked'));
+  if(!marcados.length){ alert('Primero marcá los productos'); return; }
+  marcados.forEach(function(c){ var k = parseInt(c.closest('tr').getAttribute('data-k'), 10); document.getElementById('stk-in-' + k).value = stNum(v); c.checked = false; });
+  document.getElementById('stk-igual').value = ''; document.getElementById('stk-todos').checked = false; stUltimoCheck = null;
+  stSelCount(); stCambio();
+}
+async function guardarPlanillaStock(){
+  var cambios = [];
+  for(var k = 0; k < stItems.length; k++){ var r = stResultado(k), p = stProducto(k); if(p && r !== null) cambios.push({ k: k, p: p, antes: parseFloat(p.stock) || 0, v: r }); }
+  var lab = document.getElementById('stk-cambios');
+  if(!cambios.length){ lab.textContent = 'No hay cambios para guardar'; return; }
+  var modo = stModo();
+  var btn = document.getElementById('stk-guardar'); btn.disabled = true; btn.textContent = '⏳ Guardando...';
+  cambios.forEach(function(c){ c.p.stock = c.v; });
+  registrarActividad('producto', 'Planilla de stock de ' + stProv + (modo === 'sumar' ? ' (ingreso)' : ' (conteo)'), cambios.length + ' productos: ' + cambios.slice(0, 6).map(function(c){ return c.p.nombre + ' ' + stNum(c.antes) + ' → ' + stNum(c.v); }).join(' | ') + (cambios.length > 6 ? ' ...' : ''));
+  var ok = true;
+  try { ok = await guardar(); } catch(e) { ok = false; }
+  btn.disabled = false; btn.textContent = '💾 Guardar todo';
+  cambios.forEach(function(c){
+    var cel = document.getElementById('stk-actual-' + c.k); if(cel) cel.textContent = stNum(c.v);
+    var inp = document.getElementById('stk-in-' + c.k); if(inp) inp.value = '';
+  });
+  stCambio();
+  lab.style.color = ok === false ? 'var(--red)' : 'var(--green)';
+  lab.textContent = ok === false ? '⚠️ Se cargó solo en esta computadora: no se pudo guardar en el servidor. No refresques la página; se reintenta solo.' : ('✅ ' + cambios.length + (cambios.length === 1 ? ' producto actualizado' : ' productos actualizados'));
+  try{ renderProveedores(); }catch(e){}
+}
+function cerrarPlanillaStock(){
+  if(stCambio() > 0 && !confirm('Tenés cambios sin guardar. ¿Salir igual y perderlos?')) return;
+  stSucia = false; stProv = null;
+  showSubseccion('sub-proveedores'); renderProveedores();
+}
+
 // ---- ASIGNADOR DE PROVEEDORES ----
 function showSubseccion(id){
   document.getElementById('sub-proveedores').style.display = id==='sub-proveedores'?'block':'none';
   document.getElementById('sub-asignar').style.display = id==='sub-asignar'?'block':'none';
   var spl = document.getElementById('sub-planilla'); if(spl) spl.style.display = id==='sub-planilla'?'block':'none';
+  var sps = document.getElementById('sub-planilla-stock'); if(sps) sps.style.display = id==='sub-planilla-stock'?'block':'none';
   var scu = document.getElementById('sub-cuenta'); if(scu) scu.style.display = id==='sub-cuenta'?'block':'none';
   if(id==='sub-asignar') renderAsignador();
 }
@@ -6111,7 +6314,7 @@ function renderProveedores(){
           ${rolActual==='admin'?`<span style="font-size:13px;margin-right:4px">${provSaldoTexto(provSaldo(prov.nombre))}</span><button class="btn btn-sm" onclick="abrirCuentaProv(${i})">📒 Cuenta</button>`:''}
           <button class="btn btn-sm btn-primary" onclick="abrirModalPedido(${i})">📦 Registrar pedido</button>
           ${puedeAsignarProv()?`<button class="btn btn-sm btn-green" onclick="abrirModalAsignarProd(${i})">+ Agregar producto</button>`:''}
-          ${puedeCostos()?`<button class="btn btn-sm" onclick="abrirPlanilla(${i})">📝 Planilla de costos</button>`:''}
+          ${puedeCostos()?`<button class="btn btn-sm" onclick="abrirPlanilla(${i})">📝 Planilla de costos</button><button class="btn btn-sm" onclick="abrirPlanillaStock(${i})">📋 Planilla de stock</button>`:''}
           ${rolActual==='admin'?`
           <button class="btn btn-sm" onclick="abrirModalProveedor(${i})">✏️</button>
           <button class="btn btn-sm btn-danger" onclick="eliminarProveedor(${i})">🗑️</button>`:''}
@@ -7209,7 +7412,7 @@ setInterval(async () => {
   if(!rolActual) return; // solo si está logueado
   if(document.querySelector('.modal-backdrop.open')) return; // no cambiar los datos mientras hay una ventana abierta (se podian pisar boletas)
   if(guardandoEnServidor) return; // no interferir si se está guardando
-  if(planillaSucia || listasSucia || pgSucia || csSucio || cgSucio) return; // no pisar una planilla de costos con cambios sin guardar
+  if(planillaSucia || stSucia || listasSucia || pgSucia || csSucio || cgSucio) return; // no pisar una planilla de costos con cambios sin guardar
   if(snapSync !== null && armarDelta().hay){
     // hay cambios que no llegaron al servidor: reintentar antes de bajar nada (si no, se perderian)
     var okRe = await guardar();

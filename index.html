@@ -5686,8 +5686,12 @@ function xlCambioHoja(inicial){
   }
   var prov = (db.proveedores || []).find(function(p){ return p.nombre === planillaProv; }) || {};
   if(hdr < 0){ cCod = (prov.xl_cod != null) ? prov.xl_cod : 0; cPre = (prov.xl_precio != null) ? prov.xl_precio : 1; }
-  if(xlEsPdf){ cCod = 0; cPre = -1; }
-  var ops = xlEsPdf ? '<option value="-1">Última columna</option><option value="-2">Anteúltima columna</option><option value="-3">Antes de la anteúltima</option>' : '';
+  if(xlEsPdf){
+    cCod = 0; cPre = -1;
+    // listas con columnas "$ / BOB" o "$ / PAQ" (precio por unidad) y "$ / BTO" (por bulto): por defecto se toma el precio por unidad
+    if(rows.some(function(r){ return r.indexOf('$ / BOB') > -1 || r.indexOf('$ / PAQ') > -1; })) cPre = -5;
+  }
+  var ops = xlEsPdf ? '<option value="-1">Última columna</option><option value="-2">Anteúltima columna</option><option value="-3">3ª desde el final (en listas de Mapsa: precio por bulto)</option><option value="-4">4ª desde el final</option><option value="-5">5ª desde el final (en listas de Mapsa: precio por unidad / paquete)</option>' : '';
   for(var c = 0; c < Math.max(ncol, 2); c++){
     var tit = hdr >= 0 ? String(rows[hdr][c] == null ? '' : rows[hdr][c]).slice(0, 25) : String(rows[0] && rows[0][c] != null ? rows[0][c] : '').slice(0, 25);
     ops += '<option value="' + c + '">' + xlLetra(c) + (tit ? ' — ' + ctbEsc(tit) : '') + '</option>';
@@ -5720,6 +5724,27 @@ function xlClave(v){
   if(typeof v === 'number' && isFinite(v)) s = String(v);
   return s;
 }
+// Codigos de una fila de la lista: "AB41520 // AB41525" son dos codigos con el mismo precio; "AB3(medida)" + lista de medidas
+// (20x30-25x35...) se expande a AB32030, AB32535, etc.
+function xlClavesFila(r, cCod){
+  var raw = cCod < 0 ? r[r.length + cCod] : r[cCod], out = [];
+  String(raw == null ? '' : raw).split('//').forEach(function(parte){
+    parte = parte.trim(); if(!parte) return;
+    if(/[(]medida[)]/i.test(parte)){
+      var pref = parte.replace(/[(]medida[)]/i, '');
+      (String(r[1] == null ? '' : r[1]).match(/[0-9]+ *[xX] *[0-9]+/g) || []).forEach(function(m){
+        var k = xlClave(pref + m.split(' ').join('').toLowerCase().split('x').join('')); if(k) out.push(k);
+      });
+    } else { var k2 = xlClave(parte); if(k2) out.push(k2); }
+  });
+  return out;
+}
+// Precio de un PDF: en estas listas la coma separa los miles ("4,777" = 4777 pesos)
+function xlPrecioPdf(raw){
+  var t = String(raw == null ? '' : raw).split('$').join('').split(' ').join('').trim();
+  if(/^[0-9]{1,3}(,[0-9]{3})+([.][0-9]+)?$/.test(t)) return parseFloat(t.split(',').join(''));
+  return parseCosto(raw);
+}
 function xlSinCeros(s){ return /^0+[0-9A-Z]/.test(s) ? s.replace(/^0+/, '') : s; }
 function xlAplicar(){
   var rows = xlRowsActual();
@@ -5729,11 +5754,13 @@ function xlAplicar(){
   var desde = Math.max(1, parseInt(document.getElementById('xl-fila').value, 10) || 1);
   var precios = {};
   for(var i = desde - 1; i < rows.length; i++){
-    var r = rows[i], k = xlClave(cCod < 0 ? r[r.length + cCod] : r[cCod]); if(!k) continue;
-    var raw = cPre < 0 ? r[r.length + cPre] : r[cPre], pr = (typeof raw === 'number') ? raw : parseCosto(raw);
+    var r = rows[i], claves = xlClavesFila(r, cCod); if(!claves.length) continue;
+    var raw = cPre < 0 ? r[r.length + cPre] : r[cPre], pr = (typeof raw === 'number') ? raw : (xlEsPdf ? xlPrecioPdf(raw) : parseCosto(raw));
     if(pr === null || !(pr > 0)) continue;
-    if(precios[k] === undefined) precios[k] = pr;
-    var k2 = xlSinCeros(k); if(precios[k2] === undefined) precios[k2] = pr;
+    claves.forEach(function(k){
+      if(precios[k] === undefined) precios[k] = pr;
+      var k2 = xlSinCeros(k); if(precios[k2] === undefined) precios[k2] = pr;
+    });
   }
   var puestos = 0, sinCambio = 0, faltan = [], sinCodigo = [];
   for(var n = 0; n < planillaItems.length; n++){

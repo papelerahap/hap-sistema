@@ -1953,9 +1953,7 @@ function recuperarPendientes(){
         if(!ex){ arr.unshift(r); n++; }
         else if(!(r.uid && ex.uid === r.uid) && normNombre(ex.cliente && ex.cliente.nombre) !== normNombre(r.cliente && r.cliente.nombre)){
           // otra boleta ya usaba ese numero: la que quedo sin guardar entra con un numero nuevo
-          if(!db.contador) db.contador = {};
-          var mx = 0; arr.forEach(function(x){ if(typeof x.numero === 'number' && x.numero > mx) mx = x.numero; });
-          r.numero = Math.max(db.contador.presupuesto || 1, mx + 1); db.contador.presupuesto = r.numero + 1;
+          r.numero = numeroBoletaLibre();
           if(!r.uid) r.uid = 'b' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
           arr.unshift(r); n++;
         }
@@ -2025,9 +2023,7 @@ function restaurarHistorial(i){
   var aviso = '';
   if(h.t === 'presupuestos'){
     if(existe){
-      var mx = 0; arr.forEach(function(x){ if(typeof x.numero === 'number' && x.numero > mx) mx = x.numero; });
-      if(!db.contador) db.contador = {};
-      var viejoNum = r.numero; r.numero = Math.max(db.contador.presupuesto || 1, mx + 1); db.contador.presupuesto = r.numero + 1;
+      var viejoNum = r.numero; r.numero = numeroBoletaLibre();
       aviso = ' Como el #' + viejoNum + ' ya lo usa otra boleta, se restauró con el número #' + r.numero + '.';
     }
     r.uid = 'b' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
@@ -2167,8 +2163,6 @@ function aplicarRenumeradas(lista, delta){
     b.numero = x.a;
     db.presupuestos.forEach(function(o){ (o.pagos || []).forEach(function(g){ if(g.nota === 'Traspasado a la boleta #' + x.de) g.nota = 'Traspasado a la boleta #' + x.a; }); });
     if(snapP) snapP.forEach(function(q){ if(q && q.uid === x.uid) q.numero = x.a; });
-    if(!db.contador) db.contador = {};
-    db.contador.presupuesto = Math.max(db.contador.presupuesto || 1, x.a + 1);
     msgs.push('La boleta de ' + (b.cliente ? b.cliente.nombre : 'Consumidor final') + ' quedó con el número #' + x.a + ' (el #' + x.de + ' lo había usado otra persona al mismo tiempo).');
   });
   if(snapP) delta.nuevoSnap.presupuestos = JSON.stringify(snapP);
@@ -2768,7 +2762,7 @@ function verHistorialCliente(ci){
   var c = db.clientes[ci];
   if(!c) return;
   var lista = db.presupuestos.filter(function(p){ return p.cliente && p.cliente.nombre === c.nombre; })
-    .sort(function(a, b){ return (b.numero || 0) - (a.numero || 0); });
+    .sort(function(a, b){ return cmpBoleta(b, a); });
   document.getElementById('hist-titulo').textContent = 'Historial de ' + c.nombre + (c.codigo ? ' (' + c.codigo + ')' : '');
   var tot = 0, pag = 0, deb = 0;
   lista.forEach(function(p){
@@ -2803,7 +2797,7 @@ function verHistorialCliente(ci){
   var c = db.clientes[ci];
   if(!c) return;
   var lista = db.presupuestos.filter(function(p){ return p.cliente && p.cliente.nombre === c.nombre; })
-    .sort(function(a, b){ return (b.numero || 0) - (a.numero || 0); });
+    .sort(function(a, b){ return cmpBoleta(b, a); });
   document.getElementById('hist-titulo').textContent = 'Historial de ' + c.nombre + (c.codigo ? ' (' + c.codigo + ')' : '');
   var tot = 0, pag = 0, deb = 0;
   lista.forEach(function(p){
@@ -3747,6 +3741,26 @@ function calcTotalPres(){
   document.getElementById('pres-deuda-display').textContent='$'+fmt(deuda);
   document.getElementById('pres-total').textContent='$'+fmt(sub+deuda);
 }
+// ---- NUMERO DE BOLETA: aleatorio de 6 cifras, sin repetir (así dos computadoras no usan el mismo) ----
+function numeroBoletaLibre(){
+  var usados = {}; (db.presupuestos || []).forEach(function(q){ usados[q.numero] = 1; });
+  for(var i = 0; i < 500; i++){
+    var n;
+    try { var a = new Uint32Array(1); crypto.getRandomValues(a); n = 100000 + (a[0] % 900000); } catch(e){ n = 100000 + Math.floor(Math.random() * 900000); }
+    if(!usados[n]) return n;
+  }
+  var mx = 0; (db.presupuestos || []).forEach(function(q){ if(typeof q.numero === 'number' && q.numero > mx) mx = q.numero; });
+  return mx + 1;
+}
+// Orden por antigüedad de la boleta (ya no se puede usar el número, porque es aleatorio)
+function tsBoleta(q){ var m = /^b([0-9a-z]{8})/.exec((q && q.uid) || ''); return m ? parseInt(m[1], 36) : 0; }
+function cmpBoleta(a, b){
+  var fa = String(a.fecha || ''), fb = String(b.fecha || '');
+  if(fa !== fb) return fa < fb ? -1 : 1;
+  var ta = tsBoleta(a), tb = tsBoleta(b);
+  if(ta && tb && ta !== tb) return ta - tb;
+  return (a.numero || 0) - (b.numero || 0);
+}
 function guardarPresupuesto(){
   const lineas=[]; let subtotal=0;
   document.querySelectorAll('#lineas-presupuesto .linea-item').forEach(row=>{
@@ -3764,7 +3778,7 @@ function guardarPresupuesto(){
   const cliente=cliIdxVal!==''?db.clientes[parseInt(cliIdxVal)]:null;
   const deuda=parseFloat(document.getElementById('pres-deuda').value)||0;
   if(editPresIdx !== null){ guardarEdicionPresupuesto(lineas, subtotal, cliente, deuda); return; }
-  const num=db.contador.presupuesto||1; db.contador.presupuesto=num+1;
+  const num=numeroBoletaLibre();
   db.presupuestos.unshift({ numero:num, uid:'b'+Date.now().toString(36)+Math.random().toString(36).slice(2,8), fecha:document.getElementById('pres-fecha').value,
     validez:'', cliente:cliente?{...cliente}:null,
     obs:document.getElementById('pres-obs').value.trim(), lineas, subtotal, deuda, total:subtotal+deuda, estado:'Pendiente' });
@@ -4589,7 +4603,7 @@ function candidatosTraspaso(nueva){
   var mias = db.presupuestos.filter(function(p){
     if(p === nueva || !p.cliente || p.cliente.nombre !== nueva.cliente.nombre) return false;
     if(p.estado === 'Rechazado' || p.estado === 'Vencido') return false;
-    return p.numero < nueva.numero;
+    return cmpBoleta(p, nueva) < 0;
   });
   // igual que al armar la boleta: si hay deuda se arrastra la deuda; si no, el saldo a favor
   var deudas = mias.filter(function(p){ return p.estado === 'Pendiente' && !(p.cierre && cierreActivo(p.cierre)) && saldoPendienteBoleta(p) > 0.01; });
@@ -4634,9 +4648,9 @@ function unirDeudaAnterior(idx){
 function boletaAnteriorPara(p){
   if(!p || !p.cliente) return null;
   var c = db.presupuestos.filter(function(x){
-    return x !== p && x.cliente && x.cliente.nombre === p.cliente.nombre && x.estado === 'Pendiente' && x.numero < p.numero;
+    return x !== p && x.cliente && x.cliente.nombre === p.cliente.nombre && x.estado === 'Pendiente' && cmpBoleta(x, p) < 0;
   });
-  c.sort(function(a, b){ return b.numero - a.numero; });
+  c.sort(function(a, b){ return cmpBoleta(b, a); });
   return c[0] || null;
 }
 function unirABoletaAnterior(idx){
@@ -4675,7 +4689,7 @@ function masivaBoletas(){
     return q.split(' ').every(function(w){ return t.indexOf(w)>-1; });
   }).sort(function(a,b){
     var na=(a.p.cliente?a.p.cliente.nombre:'').toLowerCase(), nb=(b.p.cliente?b.p.cliente.nombre:'').toLowerCase();
-    return na<nb?-1:na>nb?1:b.p.numero-a.p.numero;
+    return na<nb?-1:na>nb?1:cmpBoleta(b.p,a.p);
   });
 }
 function abrirMasiva(){
@@ -7076,7 +7090,7 @@ function acGanancia(q){
   const res=db.presupuestos.map((p,i)=>({p,i})).filter(({p})=>{
     const txt=nq(p.numero+' '+(p.cliente?.nombre||'Consumidor final'));
     return palabras.every(w=>txt.indexOf(w)>-1);
-  }).sort((a,b)=>String(b.p.fecha||'').localeCompare(String(a.p.fecha||''))||(b.p.numero-a.p.numero));
+  }).sort((a,b)=>cmpBoleta(b.p,a.p));
   if(!res.length){list.innerHTML='<div class="ac-empty">Sin resultados</div>';list.style.maxHeight='';list.classList.add('open');return;}
   const MAXR=80;
   list.style.maxHeight='60vh';

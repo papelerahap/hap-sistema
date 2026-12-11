@@ -6778,17 +6778,28 @@ function pfNuevo(it, prov){
   var costo = e ? Math.round(e[0] * (lcs.factor || 1) * 100) / 100 : (it.costo > 0 ? it.costo : 0);
   return { codigo: String(it.codigo || '').trim(), nombre: nombre || String(it.codigo), costo: costo, enLista: !!e };
 }
-function pfBuscar(it, lista){
-  var cod = xlClave(it.codigo || '');
-  if(cod){ var h = lista.find(function(x){ return xlClave(x.p.codigo) === cod; }); if(h) return h.i; }
-  var q = pfPalabras((it.codigo || '') + ' ' + (it.descripcion || '')); if(!q.length) return -1;
+function pfParecido(texto, lista){
+  var q = pfPalabras(texto); if(!q.length) return { i: -1, sc: 0 };
   var mejor = -1, mp = 0;
   lista.forEach(function(x){
     var w = pfPalabras(x.p.nombre + ' ' + (x.p.medida || '') + ' ' + (x.p.codigo || ''));
     var c = q.filter(function(t){ return w.indexOf(t) >= 0; }).length, sc = c / q.length;
     if(sc > mp){ mp = sc; mejor = x.i; }
   });
-  return mp >= 0.6 ? mejor : -1;
+  return { i: mejor, sc: mp };
+}
+function pfBuscar(it, lista, prov){
+  var cod = xlClave(it.codigo || ''), lcs = prov && prov.lista_costos, e = null;
+  if(cod){
+    var cs = xlSinCeros(cod);
+    var h = lista.find(function(x){ var k = xlClave(x.p.codigo); return k && (k === cod || xlSinCeros(k) === cs); });
+    if(h) return h.i;
+    if(lcs && lcs.p) e = lcs.p[cod] || lcs.p[cs] || null;
+  }
+  // el código figura en la lista de costos: usar la descripción de la lista para encontrar el producto del sistema
+  if(e && e[1]){ var r1 = pfParecido(e[1], lista); if(r1.sc >= 0.6) return r1.i; }
+  var r2 = pfParecido((it.codigo || '') + ' ' + (it.descripcion || ''), lista);
+  return r2.sc >= 0.6 ? r2.i : -1;
 }
 async function pfLeer(input){
   var files = Array.prototype.slice.call(input.files || []); input.value = '';
@@ -6808,7 +6819,7 @@ async function pfLeer(input){
     var lista = db.productos.map(function(p, i){ return { p: p, i: i }; }).filter(function(x){ return (x.p.proveedor || '').toLowerCase() === prov.nombre.toLowerCase(); });
     if(!lista.length) lista = db.productos.map(function(p, i){ return { p: p, i: i }; });
     pfItems = (j.items || []).map(function(it){
-      var idx = pfBuscar(it, lista), nv = (idx < 0 && rolActual === 'admin') ? pfNuevo(it, prov) : null;
+      var idx = pfBuscar(it, lista, prov), nv = (idx < 0 && rolActual === 'admin') ? pfNuevo(it, prov) : null;
       if(nv && nv.enLista) idx = -2;
       return { leido: ((it.codigo ? it.codigo + ' · ' : '') + (it.descripcion || '')), cant: Math.max(0, parseInt(it.cantidad, 10) || 0), costo: it.costo > 0 ? it.costo : (nv && idx === -2 ? nv.costo : 0), idx: idx, nuevo: nv, dudoso: !!it.dudoso };
     });

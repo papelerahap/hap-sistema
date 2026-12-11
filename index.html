@@ -1397,7 +1397,10 @@ tr.pg-del .pg-in { text-decoration: line-through; color: var(--text3); }
       <div class="form-group"><label>Fecha del pedido</label><input type="date" id="ped-fecha"></div>
       <div class="form-group"><label>N° de remito / factura (opcional)</label><input type="text" id="ped-remito" placeholder="Ej: 0001-00012345"></div>
     </div>
-    <div style="font-size:12px;font-weight:600;color:var(--text2);text-transform:uppercase;letter-spacing:0.05em;margin-bottom:8px">Productos recibidos</div>
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px;flex-wrap:wrap">
+      <div style="font-size:12px;font-weight:600;color:var(--text2);text-transform:uppercase;letter-spacing:0.05em">Productos recibidos</div>
+      <div><button class="btn btn-sm" type="button" onclick="document.getElementById('pf-archivo').click()">📷 Cargar desde foto</button><input type="file" id="pf-archivo" accept="image/*" multiple style="display:none" onchange="pfLeer(this)"></div>
+    </div>
     <div id="lineas-pedido"></div>
     <button class="btn" style="width:100%;justify-content:center;margin-top:8px" onclick="agregarLineaPedido()">+ Agregar producto</button>
     <div id="ped-admin-extra" style="margin-top:12px">
@@ -1407,6 +1410,19 @@ tr.pg-del .pg-in { text-decoration: line-through; color: var(--text3); }
     <div class="modal-footer">
       <button class="btn" onclick="cerrarModales()">Cancelar</button>
       <button class="btn btn-primary" onclick="confirmarPedido()">✅ Confirmar pedido</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal-backdrop" id="modal-pedido-foto">
+  <div class="modal modal-wide">
+    <h3>📷 Pedido leído de la foto</h3>
+    <div id="pf-estado" style="font-size:13px;color:var(--text2);margin-bottom:8px"></div>
+    <div id="pf-tabla" style="max-height:55vh;overflow:auto"></div>
+    <div id="pf-error" style="color:var(--red);font-size:13px;margin-top:8px;white-space:pre-wrap"></div>
+    <div class="modal-footer">
+      <button class="btn" onclick="pfCerrar()">Cancelar</button>
+      <button class="btn btn-primary" id="pf-ok" onclick="pfAceptar()" style="display:none">✅ OK, cargar al pedido</button>
     </div>
   </div>
 </div>
@@ -5907,14 +5923,18 @@ function xlAplicar(){
   if(factor === null){ alert('El descuento no es válido. Escribí por ejemplo 10 o 10+5.'); return; }
   var cCod = parseInt(document.getElementById('xl-col-cod').value, 10), cPre = parseInt(document.getElementById('xl-col-precio').value, 10);
   var desde = Math.max(1, parseInt(document.getElementById('xl-fila').value, 10) || 1);
-  var precios = {};
+  var precios = {}, lc = {};
   for(var i = desde - 1; i < rows.length; i++){
     var r = rows[i], claves = xlClavesFila(r, cCod); if(!claves.length) continue;
     var raw = cPre < 0 ? r[r.length + cPre] : r[cPre], pr = (typeof raw === 'number') ? raw : (xlEsPdf ? xlPrecioPdf(raw) : parseCosto(raw));
     if(pr === null || !(pr > 0)) continue;
+    var ci = cCod < 0 ? r.length + cCod : cCod, dsc = '';
+    r.forEach(function(v, j){ if(!dsc && j !== ci && typeof v === 'string' && /[A-Za-z]{3}/.test(v)) dsc = v.trim().slice(0, 60); });
     claves.forEach(function(k){
       if(precios[k] === undefined) precios[k] = pr;
       var k2 = xlSinCeros(k); if(precios[k2] === undefined) precios[k2] = pr;
+      if(lc[k] === undefined) lc[k] = [pr, dsc];
+      if(lc[k2] === undefined) lc[k2] = [pr, dsc];
     });
   }
   var puestos = 0, sinCambio = 0, faltan = [], sinCodigo = [];
@@ -5931,7 +5951,7 @@ function xlAplicar(){
   }
   planillaCambio();
   var prov = (db.proveedores || []).find(function(x){ return x.nombre === planillaProv; });
-  if(prov){ prov.descuento = document.getElementById('xl-desc').value.trim(); prov.xl_cod = cCod; prov.xl_precio = cPre; }
+  if(prov){ prov.descuento = document.getElementById('xl-desc').value.trim(); prov.xl_cod = cCod; prov.xl_precio = cPre; if(Object.keys(lc).length) prov.lista_costos = { fecha: fechaISO(new Date()), factor: factor, desc: prov.descuento, p: lc }; }
   var h = '<div style="font-weight:600;margin-top:8px;color:var(--green)">✅ ' + puestos + ' costo' + (puestos !== 1 ? 's' : '') + ' completado' + (puestos !== 1 ? 's' : '') + (sinCambio ? ' (' + sinCambio + ' ya estaban igual)' : '') + (factor !== 1 ? ' con descuento ' + ctbEsc(document.getElementById('xl-desc').value) + '%' : '') + '. Revisá los resaltados y apretá 💾 Guardar todo.</div>';
   if(faltan.length) h += '<div style="margin-top:6px;font-size:13px;color:var(--amber)"><strong>' + faltan.length + ' no se encontraron en el Excel</strong> (quedan con el costo que tenían):<br>' + faltan.map(ctbEsc).join('<br>') + '</div>';
   if(sinCodigo.length) h += '<div style="margin-top:6px;font-size:13px;color:var(--text3)">' + sinCodigo.length + ' sin código cargado, no se pueden buscar: ' + sinCodigo.map(ctbEsc).join(', ') + '</div>';
@@ -6750,6 +6770,120 @@ function abrirModalPedido(provIdx){
   document.getElementById('lineas-pedido').innerHTML='';
   agregarLineaPedido();
   document.getElementById('modal-pedido').classList.add('open');
+}
+// ---- PEDIDO DESDE FOTO ----
+var pfItems = [], pfProvIdx = null;
+function pfCerrar(){ document.getElementById('modal-pedido-foto').classList.remove('open'); pfItems = []; }
+function pfReducir(file){
+  return new Promise(function(ok, fail){
+    var fr = new FileReader();
+    fr.onerror = function(){ fail(new Error('No se pudo leer el archivo')); };
+    fr.onload = function(){
+      var img = new Image();
+      img.onerror = function(){ fail(new Error('No se pudo abrir la imagen')); };
+      img.onload = function(){
+        var m = 1800, w = img.width, h = img.height, k = Math.min(1, m / Math.max(w, h));
+        var c = document.createElement('canvas'); c.width = Math.round(w * k); c.height = Math.round(h * k);
+        c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+        ok(c.toDataURL('image/jpeg', 0.85));
+      };
+      img.src = fr.result;
+    };
+    fr.readAsDataURL(file);
+  });
+}
+function pfPalabras(t){ return normNombre(t).replace(/[^a-z0-9x ]/g, ' ').split(' ').filter(function(x){ return x.length > 1; }); }
+function pfNuevo(it, prov){
+  var cod = xlClave(it.codigo || ''), lcs = prov && prov.lista_costos, e = null;
+  if(cod && lcs && lcs.p) e = lcs.p[cod] || lcs.p[xlSinCeros(cod)] || null;
+  var nombre = String(it.descripcion || (e && e[1]) || '').trim();
+  if(!nombre && !cod) return null;
+  var costo = e ? Math.round(e[0] * (lcs.factor || 1) * 100) / 100 : (it.costo > 0 ? it.costo : 0);
+  return { codigo: String(it.codigo || '').trim(), nombre: nombre || String(it.codigo), costo: costo, enLista: !!e };
+}
+function pfBuscar(it, lista){
+  var cod = xlClave(it.codigo || '');
+  if(cod){ var h = lista.find(function(x){ return xlClave(x.p.codigo) === cod; }); if(h) return h.i; }
+  var q = pfPalabras((it.codigo || '') + ' ' + (it.descripcion || '')); if(!q.length) return -1;
+  var mejor = -1, mp = 0;
+  lista.forEach(function(x){
+    var w = pfPalabras(x.p.nombre + ' ' + (x.p.medida || '') + ' ' + (x.p.codigo || ''));
+    var c = q.filter(function(t){ return w.indexOf(t) >= 0; }).length, sc = c / q.length;
+    if(sc > mp){ mp = sc; mejor = x.i; }
+  });
+  return mp >= 0.6 ? mejor : -1;
+}
+async function pfLeer(input){
+  var files = Array.prototype.slice.call(input.files || []); input.value = '';
+  if(!files.length) return;
+  pfProvIdx = pedidoProvIdx;
+  var modal = document.getElementById('modal-pedido-foto');
+  document.getElementById('pf-error').textContent = ''; document.getElementById('pf-tabla').innerHTML = '';
+  document.getElementById('pf-ok').style.display = 'none';
+  document.getElementById('pf-estado').textContent = '⏳ Leyendo la foto... puede tardar unos segundos.';
+  modal.classList.add('open');
+  try {
+    var imgs = []; for(var i = 0; i < files.length && i < 4; i++) imgs.push(await pfReducir(files[i]));
+    var r = await apiFetch(API + '/api/leer-pedido', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ imagenes: imgs }) });
+    var j = await r.json().catch(function(){ return {}; });
+    if(!r.ok){ document.getElementById('pf-estado').textContent = ''; document.getElementById('pf-error').textContent = '❌ ' + (j.error || 'No se pudo leer la foto.'); return; }
+    var prov = db.proveedores[pfProvIdx];
+    var lista = db.productos.map(function(p, i){ return { p: p, i: i }; }).filter(function(x){ return (x.p.proveedor || '').toLowerCase() === prov.nombre.toLowerCase(); });
+    if(!lista.length) lista = db.productos.map(function(p, i){ return { p: p, i: i }; });
+    pfItems = (j.items || []).map(function(it){
+      var idx = pfBuscar(it, lista), nv = (idx < 0 && rolActual === 'admin') ? pfNuevo(it, prov) : null;
+      if(nv && nv.enLista) idx = -2;
+      return { leido: ((it.codigo ? it.codigo + ' · ' : '') + (it.descripcion || '')), cant: Math.max(0, parseInt(it.cantidad, 10) || 0), costo: it.costo > 0 ? it.costo : (nv && idx === -2 ? nv.costo : 0), idx: idx, nuevo: nv, dudoso: !!it.dudoso };
+    });
+    pfItems._lista = lista; pfItems._remito = j.remito || ''; pfItems._fecha = j.fecha || '';
+    pfRender();
+  } catch(e){ document.getElementById('pf-estado').textContent = ''; document.getElementById('pf-error').textContent = '❌ ' + e.message; }
+}
+function pfRender(){
+  var lista = pfItems._lista || [], admin = rolActual === 'admin';
+  var sinProd = pfItems.filter(function(x){ return x.idx === -1; }).length, nuevos = pfItems.filter(function(x){ return x.idx === -2; }).length;
+  document.getElementById('pf-estado').innerHTML = pfItems.length ? 'Leí <strong>' + pfItems.length + '</strong> renglón' + (pfItems.length > 1 ? 'es' : '') + '. Revisá y corregí lo que haga falta' + (sinProd ? '. <span style="color:var(--amber)"><strong>' + sinProd + '</strong> no se pudo asociar a un producto: elegilo vos o dejalo sin cargar.</span>' : '.') + (nuevos ? '<br><span style="color:var(--green)"><strong>' + nuevos + '</strong> producto' + (nuevos > 1 ? 's' : '') + ' no estaba' + (nuevos > 1 ? 'n' : '') + ' cargado' + (nuevos > 1 ? 's' : '') + ': se va a crear con el código y el costo de la lista de ' + ctbEsc(db.proveedores[pfProvIdx].nombre) + '.</span>' : '') + (pfItems._remito ? '<br>Remito/factura leído: ' + ctbEsc(pfItems._remito) : '') : 'No encontré productos en la foto. Probá con otra foto más clara y derecha.';
+  var opts = '<option value="-1">— No cargar —</option>' + lista.map(function(x){ return '<option value="' + x.i + '">' + ctbEsc(x.p.nombre + (x.p.medida ? ' – ' + x.p.medida : '') + (x.p.codigo ? ' [' + x.p.codigo + ']' : '')) + '</option>'; }).join('');
+  document.getElementById('pf-tabla').innerHTML = pfItems.length ? '<table style="width:100%;font-size:13px"><thead><tr><th style="text-align:left">Leído en la foto</th><th style="text-align:left">Producto del sistema</th><th>Cant.</th>' + (admin ? '<th>Costo $</th>' : '') + '<th></th></tr></thead><tbody>' + pfItems.map(function(x, n){
+    var sel = (opts + (x.nuevo && admin ? '<option value="-2">➕ Crear producto nuevo</option>' : '')).replace('value="' + x.idx + '"', 'value="' + x.idx + '" selected');
+    var nuevoTxt = x.idx === -2 && x.nuevo ? '<div style="font-size:12px;margin-top:4px;color:var(--green)">➕ Se crea: <input type="text" value="' + ctbEsc(x.nuevo.nombre).replace(/"/g, '&quot;') + '" style="width:60%" onchange="pfItems[' + n + '].nuevo.nombre=this.value.trim()"> · código <strong>' + ctbEsc(x.nuevo.codigo || '—') + '</strong> · costo <strong>$' + fmt(x.nuevo.costo) + '</strong>' + (x.nuevo.enLista ? '' : ' <span style="color:var(--amber)">(no está en la lista de costos)</span>') + ' · ' + ctbEsc(db.proveedores[pfProvIdx].nombre) + '</div>' : '';
+    return '<tr style="' + (x.idx === -1 || x.dudoso || (x.idx === -2 && x.nuevo && !x.nuevo.enLista) ? 'background:var(--amber-light)' : '') + '"><td style="padding:4px">' + ctbEsc(x.leido) + (x.dudoso ? ' <span title="Letra poco clara" style="color:var(--amber)">⚠️</span>' : '') + '</td><td style="padding:4px"><select style="width:100%" onchange="pfItems[' + n + '].idx=parseInt(this.value,10);pfRender()">' + sel + '</select>' + nuevoTxt + '</td><td style="padding:4px"><input type="number" min="0" value="' + x.cant + '" style="width:70px" onchange="pfItems[' + n + '].cant=parseInt(this.value,10)||0"></td>' + (admin ? '<td style="padding:4px"><input type="text" inputmode="decimal" value="' + (x.costo ? String(x.costo).replace('.', ',') : '') + '" style="width:90px" onchange="pfItems[' + n + '].costo=parseCosto(this.value)||0"></td>' : '') + '<td style="padding:4px"><button class="btn btn-sm btn-danger" onclick="pfItems.splice(' + n + ',1);pfRender()">✕</button></td></tr>';
+  }).join('') + '</tbody></table>' : '';
+  document.getElementById('pf-ok').style.display = pfItems.length ? '' : 'none';
+}
+function pfAceptar(){
+  var ok = pfItems.filter(function(x){ return (x.idx >= 0 || (x.idx === -2 && x.nuevo)) && x.cant > 0; });
+  if(!ok.length){ alert('No hay ningún renglón con producto y cantidad para cargar.'); return; }
+  var omit = pfItems.length - ok.length;
+  if(omit && !confirm(omit + ' renglón' + (omit > 1 ? 'es' : '') + ' quedan sin cargar (sin producto o sin cantidad). ¿Seguir igual?')) return;
+  var creados = [], provN = db.proveedores[pfProvIdx].nombre;
+  ok.forEach(function(x){
+    if(x.idx !== -2) return;
+    var kc = xlClave(x.nuevo.codigo), ex = kc ? db.productos.findIndex(function(q){ return xlClave(q.codigo) === kc; }) : -1;
+    if(ex >= 0){ x.idx = ex; return; }
+    db.productos.push({ id: nuevoIdProd(), nombre: x.nuevo.nombre, categoria: 'Otro', medida: '', unidad: 'unidad', codigo: x.nuevo.codigo, costo: x.nuevo.costo > 0 ? x.nuevo.costo : (x.costo || 0), precio: 0, stock: 0, minimo: 5, guardado: 0, proveedor: provN });
+    x.idx = db.productos.length - 1; creados.push((x.nuevo.codigo ? x.nuevo.codigo + ' ' : '') + x.nuevo.nombre);
+  });
+  if(creados.length){ registrarActividad('producto', 'Productos nuevos desde foto de pedido (' + provN + ')', creados.join(' | ')); guardar(); }
+  var cont = document.getElementById('lineas-pedido');
+  Array.prototype.slice.call(cont.children).forEach(function(row){ if(!row.querySelector('.ped-prod-idx').value) row.remove(); });
+  var yaEst = {}; Array.prototype.slice.call(cont.children).forEach(function(row){ yaEst[row.querySelector('.ped-prod-idx').value] = row; });
+  ok.forEach(function(x){
+    var p = db.productos[x.idx], row = yaEst[String(x.idx)];
+    if(row){ row.querySelector('.ped-cant').value = (parseInt(row.querySelector('.ped-cant').value, 10) || 0) + x.cant; return; }
+    agregarLineaPedido();
+    row = cont.lastElementChild;
+    row.querySelector('.ped-prod-search').value = p.nombre + (p.medida ? ' – ' + p.medida : '');
+    row.querySelector('.ped-prod-idx').value = x.idx;
+    row.querySelector('.ped-cant').value = x.cant;
+    var ce = row.querySelector('.ped-costo'); if(ce){ var c = x.costo > 0 ? x.costo : (p.costo || 0); if(c > 0) ce.value = String(c).replace('.', ','); }
+    yaEst[String(x.idx)] = row;
+  });
+  var rm = document.getElementById('ped-remito'); if(rm && !rm.value && pfItems._remito) rm.value = pfItems._remito;
+  var f = pfItems._fecha; if(/^\d{4}-\d{2}-\d{2}$/.test(f)) document.getElementById('ped-fecha').value = f;
+  var tot = document.getElementById('ped-total'); if(tot) tot.dataset.manual = '';
+  pedidoRecalc(); pfCerrar();
+  if(creados.length) alert('Se crearon ' + creados.length + ' producto' + (creados.length > 1 ? 's' : '') + ' nuevo' + (creados.length > 1 ? 's' : '') + ' (sin precio de venta todavía; ponelo en Productos):' + String.fromCharCode(10) + creados.join(String.fromCharCode(10)));
 }
 function agregarLineaPedido(){
   const prov=db.proveedores[pedidoProvIdx];

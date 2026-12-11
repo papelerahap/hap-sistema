@@ -5502,7 +5502,7 @@ function faRender(){
     if(!faCuitOk(c.cuit)) problemas.push('El CUIT de ' + c.nombre + ' está vacío o no es válido. Corregilo en Clientes.');
     if(c.iva !== 'Responsable Inscripto' && c.iva !== 'Monotributista') problemas.push('Su condición de IVA es "' + (c.iva || 'sin cargar') + '": la Factura A se emite a Responsables Inscriptos o Monotributistas.');
   }
-  if(faInfo && !faInfo.configurado) problemas.push('Falta configurar ARCA en el servidor (variables en Render): ' + (faInfo.faltan || []).join(', '));
+  if(faInfo && !faInfo.configurado) problemas.push('Falta configurar ARCA en el servidor (variables en Render): ' + (faInfo.faltan || []).join(', ') + '. Variables ARCA que el servidor ve ahora: ' + ((faInfo.vistas && faInfo.vistas.length) ? faInfo.vistas.join(', ') : 'ninguna') + '. (Si falta alguna o el nombre es distinto, corregilo en Render y esperá a que termine el deploy.)');
   var cfg = db.config || {}, incl = cfg.fa_iva_incluido !== false, pct = cfg.fa_iva_pct === 10.5 ? 10.5 : 21;
   cuerpo.innerHTML =
     '<div style="font-size:13px;margin-bottom:10px;padding:8px 10px;background:var(--bg);border-radius:var(--radius)">' +
@@ -8184,7 +8184,8 @@ function hoyAR(){ return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/A
 function errHttp(status, msg){ return Object.assign(new Error(msg), { status }); }
 app.get('/api/factura-a/info', requerirAuth, (req, res) => {
   if(!esAdminNivel(req.user.nivel)) return res.status(403).json({ error: 'Solo el administrador puede facturar' });
-  res.json(arca.info());
+  const vistas = Object.keys(process.env).filter(k => /arca|afip/i.test(k)).sort().map(k => k + ' (' + String(process.env[k]).length + ' caracteres)');
+  res.json(Object.assign({}, arca.info(), { vistas }));
 });
 app.post('/api/factura-a', requerirAuth, async (req, res) => {
   try {

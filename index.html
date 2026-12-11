@@ -4330,7 +4330,7 @@ function renderPresupuestos(){
       <td>${p.cliente?p.cliente.nombre:'Consumidor final'}${codBadge}</td>
       <td style="font-size:12px;color:var(--text2)">$${fmt(p.deuda)}</td>
       <td><strong>$${fmt(p.total)}</strong></td>
-      <td>${p.estado==='Aprobado'?'<span class="badge badge-ok">Cobrada</span>':'<span class="badge badge-low">Pendiente</span>'}</td>
+      <td>${p.estado==='Aprobado'?'<span class="badge badge-ok">Cobrada</span>':'<span class="badge badge-low">Pendiente</span>'}${faAjustes(p)}</td>
       <td style="white-space:nowrap">
         ${(rolActual==='admin'&&(p.pagos||[]).length)?'<button class="btn btn-sm" onclick="abrirModalPago('+i+')" title="Ver los pagos de la boleta y cancelar uno">💳 Pagos</button> ':''}
         <button class="btn btn-sm" onclick="editarPresupuesto(${i})">✏️ Editar</button>
@@ -4900,6 +4900,7 @@ function renderDeudores(){
         <button class="btn btn-sm btn-primary" onclick="abrirModalPago(${realIdx})">💲 Pago</button>
         <button class="btn btn-sm btn-green" onclick="cobrarPresupuesto(${realIdx})">✅ Total</button>
         ${rolActual==='admin'?`<button class="btn btn-sm" onclick="editarPresupuesto(${realIdx})" title="Editar boleta">✏️</button>`:''}
+        ${rolActual==='admin'?`<button class="btn btn-sm btn-danger" onclick="eliminarDeudaBoleta(${realIdx})" title="Borra la deuda sin cobrarla. No pasa por Caja.">🧹 Eliminar deuda</button>`:''}
         ${(rolActual==='admin'&&(p.deuda||0)>0.01&&candidatosTraspaso(p).length)?'<button class="btn btn-sm" onclick="unirDeudaAnterior('+realIdx+')" title="Esta boleta ya trae la deuda anterior: da por traspasadas las boletas viejas del cliente">🔗 Unir deuda</button>':''}
         <button class="btn btn-sm" onclick="imprimirPresupuesto(${realIdx})">🖨️</button>
       </td>
@@ -4999,6 +5000,30 @@ function confirmarPago(){
   if(pagoEntrega){ pagoEntrega=false; p.entregado=true; p.fecha_entrega=new Date().toISOString(); registrarActividad('presupuesto','Entregó boleta #'+p.numero,'Cliente: '+(p.cliente?p.cliente.nombre:'Consumidor final')); }
   pagoIdx=null;
   guardar(); cerrarModales(); renderDeudores(); renderAfavor(); renderDashboard(); renderPresupuestos(); try{ renderEntrega(); }catch(e){}
+}
+function faAjustes(p){
+  var aj = (p.pagos || []).filter(function(g){ return g.ajuste; });
+  if(!aj.length) return '';
+  var d = aj.filter(function(g){ return g.monto > 0; }).reduce(function(s, g){ return s + g.monto; }, 0), f = aj.filter(function(g){ return g.monto < 0; }).reduce(function(s, g){ return s - g.monto; }, 0);
+  var t = (d ? 'Deuda eliminada $' + fmt(d) : '') + (d && f ? ' · ' : '') + (f ? 'A favor eliminado $' + fmt(f) : '');
+  return '<br><span class="badge" style="background:var(--amber-light);color:var(--amber);margin-top:3px" title="Sin pasar por Caja. Mirá el detalle en 💳 Pagos.">🧹 ' + t + ' (sin caja)</span>';
+}
+function eliminarDeudaBoleta(idx){
+  if(rolActual!=='admin') return;
+  var p=db.presupuestos[idx]; if(!p) return;
+  var s=saldoPendienteBoleta(p);
+  if(Math.abs(s)<0.01){ alert('Esta boleta no tiene deuda ni saldo a favor.'); return; }
+  var deuda=s>0, monto=Math.abs(s), NL=String.fromCharCode(10), cli=p.cliente?p.cliente.nombre:'Consumidor final';
+  var motivo=prompt((deuda?'Vas a ELIMINAR la deuda de $':'Vas a ELIMINAR el saldo a favor de $')+fmt(monto)+' de la boleta #'+p.numero+' ('+cli+').'+NL+'No pasa por Caja: no entra ni sale plata. Queda registrado en la boleta y en Actividad.'+NL+NL+'Escribí el motivo (obligatorio):','');
+  if(motivo===null) return;
+  motivo=motivo.trim();
+  if(!motivo){ alert('Tenés que escribir el motivo.'); return; }
+  if(!p.pagos) p.pagos=[];
+  var forma=deuda?'Deuda eliminada':'A favor eliminado';
+  p.pagos.push({ fecha:new Date().toLocaleDateString('es-AR'), monto:deuda?monto:-monto, forma:forma, nota:motivo+' (sin pasar por caja)', traspaso:true, ajuste:true });
+  if(deuda && saldoPendienteBoleta(p)<=0.01) p.estado='Aprobado';
+  registrarActividad('pago', (deuda?'Eliminó deuda':'Eliminó saldo a favor')+' de boleta #'+p.numero, 'Cliente: '+cli+' | Monto: $'+fmt(monto)+' | SIN PASAR POR CAJA | Motivo: '+motivo);
+  guardar(); renderDeudores(); renderAfavor(); renderDashboard(); renderPresupuestos(); try{ renderEntrega(); }catch(e){}
 }
 function eliminarPago(idx,j){
   if(rolActual!=='admin') return;
@@ -5311,7 +5336,7 @@ function renderAfavor(){
       <td>$${fmt(p.total)}</td>
       <td style="color:var(--green)">$${fmt(pagado)}</td>
       <td><strong style="color:var(--green);font-size:15px">$${fmt(favor)}</strong></td>
-      <td><span class="badge badge-ok">A favor</span>${rolActual==='admin'?' <button class="btn btn-sm" onclick="abrirModalPago('+db.presupuestos.indexOf(p)+')" title="Ver los pagos de esta boleta (y borrar uno repetido)">💳 Pagos</button>':''}</td>
+      <td><span class="badge badge-ok">A favor</span>${rolActual==='admin'?' <button class="btn btn-sm" onclick="abrirModalPago('+db.presupuestos.indexOf(p)+')" title="Ver los pagos de esta boleta (y borrar uno repetido)">💳 Pagos</button> <button class="btn btn-sm btn-danger" onclick="eliminarDeudaBoleta('+db.presupuestos.indexOf(p)+')" title="Borra el saldo a favor sin devolver plata. No pasa por Caja.">🧹 Eliminar a favor</button>':''}</td>
     </tr>`;
   }).join('');
 }

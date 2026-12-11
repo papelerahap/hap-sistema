@@ -2270,7 +2270,9 @@ function showSection(id, el) {
 
 let editIdx = null;
 function cerrarModales() { document.querySelectorAll('.modal-backdrop').forEach(m => m.classList.remove('open')); editIdx = null; }
-document.querySelectorAll('.modal-backdrop').forEach(m => m.addEventListener('click', e => { if(e.target===m) cerrarModales(); }));
+// Las ventanas donde se carga o edita algo NO se cierran al hacer clic afuera: solo con sus botones (Confirmar / Cancelar)
+var MODALES_FIJOS = ['modal-presupuesto','modal-pedido','modal-pedido-foto','modal-pago','modal-movimiento','modal-provmov','modal-producto','modal-cliente','modal-proveedor','modal-cobro','modal-pase','modal-medio','modal-masiva','modal-cierrecaja','modal-factura-a','modal-asignar-prod','modal-agrupar'];
+document.querySelectorAll('.modal-backdrop').forEach(m => m.addEventListener('click', e => { if(e.target===m && MODALES_FIJOS.indexOf(m.id) < 0) cerrarModales(); }));
 
 function fmt(n) { return (parseFloat(n)||0).toLocaleString('es-AR',{minimumFractionDigits:2,maximumFractionDigits:2}); }
 function fmtNum(n) { return (parseFloat(n)||0).toLocaleString('es-AR',{minimumFractionDigits:1,maximumFractionDigits:1}); }

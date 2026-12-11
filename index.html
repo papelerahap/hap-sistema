@@ -7069,16 +7069,20 @@ function eliminarMovimiento(idx){
 function acGanancia(q){
   const list=document.getElementById('gan-ac');
   if(!q.trim()){list.classList.remove('open');limpiarGanancia();return;}
-  const res=db.presupuestos.map((p,i)=>({p,i})).filter(({p})=>
-    String(p.numero).includes(q)||
-    (p.cliente?.nombre||'').toLowerCase().includes(q.toLowerCase())
-  );
-  if(!res.length){list.innerHTML='<div class="ac-empty">Sin resultados</div>';list.classList.add('open');return;}
-  list.innerHTML=res.slice(0,10).map(({p,i})=>`
+  const nq=function(t){ return String(t||'').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,''); };
+  const palabras=nq(q).split(' ').filter(Boolean);
+  const res=db.presupuestos.map((p,i)=>({p,i})).filter(({p})=>{
+    const txt=nq(p.numero+' '+(p.cliente?.nombre||'Consumidor final'));
+    return palabras.every(w=>txt.indexOf(w)>-1);
+  }).sort((a,b)=>String(b.p.fecha||'').localeCompare(String(a.p.fecha||''))||(b.p.numero-a.p.numero));
+  if(!res.length){list.innerHTML='<div class="ac-empty">Sin resultados</div>';list.style.maxHeight='';list.classList.add('open');return;}
+  const MAXR=80;
+  list.style.maxHeight='60vh';
+  list.innerHTML=res.slice(0,MAXR).map(({p,i})=>`
     <div class="ac-item" onmousedown="mostrarGanancia(${i})">
       <strong>#${p.numero}</strong> — ${p.cliente?p.cliente.nombre:'Consumidor final'}
       <div class="ac-sub">${p.fecha?new Date(p.fecha+'T12:00:00').toLocaleDateString('es-AR'):''} — $${fmt(p.total)}</div>
-    </div>`).join('');
+    </div>`).join('')+(res.length>MAXR?'<div class="ac-empty">Mostrando las '+MAXR+' más nuevas de '+res.length+'. Escribí el número de boleta o más del nombre para encontrar una más vieja.</div>':'');
   list.classList.add('open');
 }
 document.addEventListener('click',e=>{

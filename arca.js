@@ -23,10 +23,16 @@ function cuitValido(c){
 function r2(n){ return Math.round((Number(n) + Number.EPSILON) * 100) / 100; }
 function pem(v, tipo){
   let s = String(v || '').trim(); if(!s) return '';
-  s = s.split('\\n').join('\n');
-  if(s.indexOf('-----BEGIN') > -1) return s;
-  try { const d = Buffer.from(s, 'base64').toString('utf8'); if(d.indexOf('-----BEGIN') > -1) return d; } catch(e){}
-  return '';
+  s = s.split('\\n').join('\n').split('\r').join('');
+  if(s.indexOf('-----BEGIN') < 0){
+    try { const d = Buffer.from(s, 'base64').toString('utf8'); if(d.indexOf('-----BEGIN') > -1) s = d.split('\r').join(''); } catch(e){}
+  }
+  // acepta el PEM en varias lineas, en una sola linea o con espacios de mas: se reconstruye ordenado
+  const m = /-----BEGIN ([A-Z0-9 ]+)-----([\s\S]*?)-----END \1-----/.exec(s);
+  if(!m) return '';
+  const cuerpo = m[2].replace(/[^A-Za-z0-9+\/=]/g, '');
+  if(!cuerpo) return '';
+  return '-----BEGIN ' + m[1] + '-----\n' + cuerpo.match(/.{1,64}/g).join('\n') + '\n-----END ' + m[1] + '-----\n';
 }
 function esc(s){ return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); }
 function tag(xml, nombre){ const m = new RegExp('<(?:[A-Za-z0-9]+:)?' + nombre + '[^>]*>([\\s\\S]*?)</(?:[A-Za-z0-9]+:)?' + nombre + '>').exec(xml); return m ? m[1] : ''; }
@@ -68,8 +74,11 @@ function crearArca(env, opciones){
     const tra = '<?xml version="1.0" encoding="UTF-8"?><loginTicketRequest version="1.0"><header><uniqueId>' + Math.floor(Date.now() / 1000) + '</uniqueId><generationTime>' + iso(ahora) + '</generationTime><expirationTime>' + iso(hasta) + '</expirationTime></header><service>wsfe</service></loginTicketRequest>';
     const p7 = forge.pkcs7.createSignedData();
     p7.content = forge.util.createBuffer(tra, 'utf8');
-    p7.addCertificate(forge.pki.certificateFromPem(cert));
-    p7.addSigner({ key: forge.pki.privateKeyFromPem(key), certificate: forge.pki.certificateFromPem(cert), digestAlgorithm: forge.pki.oids.sha256,
+    let certObj, keyObj;
+    try { certObj = forge.pki.certificateFromPem(cert); } catch(e){ throw new Error('No se pudo leer ARCA_CERT: tiene que ser el certificado (.crt) completo, desde -----BEGIN CERTIFICATE----- hasta -----END CERTIFICATE-----. Detalle: ' + e.message); }
+    try { keyObj = forge.pki.privateKeyFromPem(key); } catch(e){ throw new Error('No se pudo leer ARCA_KEY: tiene que ser la clave privada (hap.key) completa, desde -----BEGIN PRIVATE KEY----- hasta -----END PRIVATE KEY-----. Detalle: ' + e.message); }
+    p7.addCertificate(certObj);
+    p7.addSigner({ key: keyObj, certificate: certObj, digestAlgorithm: forge.pki.oids.sha256,
       authenticatedAttributes: [{ type: forge.pki.oids.contentType, value: forge.pki.oids.data }, { type: forge.pki.oids.messageDigest }, { type: forge.pki.oids.signingTime, value: new Date() }] });
     p7.sign();
     const cms = forge.util.encode64(forge.asn1.toDer(p7.toAsn1()).getBytes());

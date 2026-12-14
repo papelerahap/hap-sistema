@@ -5606,6 +5606,9 @@ async function faImprimir(){
     var img = '';
     try { if(window.qrcode){ var qr = window.qrcode(0, 'M'); qr.addData(qrUrl); qr.make(); img = qr.createDataURL(4, 0); } } catch(e){}
     document.getElementById('print-area').innerHTML = faHtmlFactura(p, emisor, img);
+    var mo = document.getElementById('modal-factura-a'); mo.classList.remove('open');
+    var volver = function(){ window.removeEventListener('afterprint', volver); mo.classList.add('open'); };
+    window.addEventListener('afterprint', volver);
     setTimeout(function(){ window.print(); }, 250);
   });
 }

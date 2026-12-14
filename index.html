@@ -6539,6 +6539,12 @@ function renderProveedores(){
     </table>`;
   }
 
+  // Resumen corto (la lista completa de productos se ve en las planillas de stock / costos y en Productos)
+  function resumenProds(prods){
+    const sinStock=prods.filter(p=>(p.stock||0)<=0).length, bajo=prods.filter(p=>(p.stock||0)>0&&(p.stock||0)<=(p.minimo||0)).length;
+    return `<div style="padding:8px 14px 10px;font-size:13px;color:var(--text2)">📦 <strong>${prods.length}</strong> producto${prods.length===1?'':'s'}${sinStock?` · <span style="color:var(--red)">${sinStock} sin stock</span>`:''}${bajo?` · <span style="color:var(--amber)">${bajo} con stock bajo</span>`:''}${puedeCostos()&&prods.length?` <span style="color:var(--text3)">— para cargar stock o costos usá las planillas</span>`:''}</div>`;
+  }
+
   // Cards de proveedores
   let html = db.proveedores.map((prov,i)=>{
     const prods=db.productos.filter(p=>(p.proveedor||'').toLowerCase()===prov.nombre.toLowerCase());
@@ -6563,7 +6569,7 @@ function renderProveedores(){
           <button class="btn btn-sm btn-danger" onclick="eliminarProveedor(${i})">🗑️</button>`:''}
         </div>
       </div>
-      <div style="padding:0 0 4px">${tablaProds(prods)}</div>
+      ${resumenProds(prods)}
     </div>`;
   }).join('');
 
@@ -6575,7 +6581,7 @@ function renderProveedores(){
         <span style="font-size:15px;font-weight:700;color:var(--text3)">⚠️ Sin proveedor asignado</span>
         ${puedeAsignarProv()?`<button class="btn btn-sm" onclick="showSubseccion('sub-asignar')">📋 Asignar proveedor</button>`:''}
       </div>
-      <div style="padding:0 0 4px">${tablaProds(sinProv)}</div>
+      ${resumenProds(sinProv)}
     </div>`;
   }
 

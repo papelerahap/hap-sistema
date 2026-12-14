@@ -6850,6 +6850,50 @@ function pfBuscar(it, lista, prov){
   var r2 = pfParecido((it.codigo || '') + ' ' + (it.descripcion || ''), lista);
   return r2.sc >= 0.6 ? r2.i : -1;
 }
+// ---- Lector de texto gratuito (OCR en la computadora) para cuando no hay clave de la API ----
+function pfCargarOCR(){
+  return new Promise(function(ok, fail){
+    if(window.Tesseract) return ok();
+    var sc = document.createElement('script');
+    sc.src = 'https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js';
+    sc.onload = function(){ ok(); }; sc.onerror = function(){ fail(new Error('No se pudo cargar el lector de texto. Revisá la conexión a internet.')); };
+    document.head.appendChild(sc);
+  });
+}
+function pfFixCod(t){ return String(t || '').toUpperCase().replace(/[^A-Z0-9]/g, ''); }
+function pfParsearTexto(texto, lista, prov){
+  var conocidos = {};
+  lista.forEach(function(x){ var k = xlClave(x.p.codigo); if(k){ conocidos[k] = 1; conocidos[xlSinCeros(k)] = 1; } });
+  var lcs = prov && prov.lista_costos && prov.lista_costos.p;
+  if(lcs) Object.keys(lcs).forEach(function(k){ conocidos[k] = 1; conocidos[xlSinCeros(k)] = 1; });
+  var items = [], sinReconocer = [];
+  String(texto || '').split(/\\r?\\n/).forEach(function(linea){
+    var l = linea.replace(/[|_]+/g, ' ').replace(/\\s+/g, ' ').trim(); if(l.length < 3) return;
+    var toks = l.split(' '), cod = '', ci = -1;
+    for(var i = 0; i < toks.length && !cod; i++){
+      var t = pfFixCod(toks[i]); if(t.length < 2) continue;
+      var vars = [t, t.replace(/O/g, '0'), t.replace(/[IL]/g, '1')];
+      for(var v = 0; v < vars.length; v++){ var c = vars[v]; if(conocidos[c] || conocidos[xlSinCeros(c)]){ cod = c; ci = i; break; } }
+    }
+    var nums = []; toks.forEach(function(t, i){ if(i !== ci && /^\\d{1,4}$/.test(t.replace(/[.,]$/, ''))) nums.push(parseInt(t, 10)); });
+    var desc = toks.filter(function(t, i){ return i !== ci && !/^[\\d.,$]+$/.test(t); }).join(' ');
+    var it = { codigo: cod, descripcion: desc, cantidad: nums.length ? nums[0] : 0, costo: 0, dudoso: true };
+    var idx = pfBuscar(it, lista, prov);
+    if(cod || idx >= 0) items.push(it); else if(/[A-Za-z]{3}/.test(l)) sinReconocer.push(l);
+  });
+  return { items: items, sinReconocer: sinReconocer };
+}
+async function pfLeerOCR(imgs){
+  await pfCargarOCR();
+  var texto = '';
+  for(var i = 0; i < imgs.length; i++){
+    var res = await Tesseract.recognize(imgs[i], 'spa', { logger: function(m){
+      if(m && m.status) document.getElementById('pf-estado').textContent = '⏳ Leyendo la foto ' + (i + 1) + ' de ' + imgs.length + ' con el lector gratuito... ' + (m.progress ? Math.round(m.progress * 100) + ' %' : '');
+    } });
+    texto += (res && res.data && res.data.text ? res.data.text : '') + String.fromCharCode(10);
+  }
+  return texto;
+}
 async function pfLeer(input){
   var files = Array.prototype.slice.call(input.files || []); input.value = '';
   if(!files.length) return;
@@ -6863,16 +6907,22 @@ async function pfLeer(input){
     var imgs = []; for(var i = 0; i < files.length && i < 4; i++) imgs.push(await pfReducir(files[i]));
     var r = await apiFetch(API + '/api/leer-pedido', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ imagenes: imgs }) });
     var j = await r.json().catch(function(){ return {}; });
-    if(!r.ok){ document.getElementById('pf-estado').textContent = ''; document.getElementById('pf-error').textContent = '❌ ' + (j.error || 'No se pudo leer la foto.'); return; }
     var prov = db.proveedores[pfProvIdx];
     var lista = db.productos.map(function(p, i){ return { p: p, i: i }; }).filter(function(x){ return (x.p.proveedor || '').toLowerCase() === prov.nombre.toLowerCase(); });
     if(!lista.length) lista = db.productos.map(function(p, i){ return { p: p, i: i }; });
+    var textoOCR = '', sinRec = [];
+    if(r.status === 503){
+      // sin clave de la API: se usa el lector de texto gratuito
+      textoOCR = await pfLeerOCR(imgs);
+      var pa = pfParsearTexto(textoOCR, lista, prov); j = { items: pa.items, remito: '', fecha: '' }; sinRec = pa.sinReconocer;
+    } else if(!r.ok){ document.getElementById('pf-estado').textContent = ''; document.getElementById('pf-error').textContent = '❌ ' + (j.error || 'No se pudo leer la foto.'); return; }
     pfItems = (j.items || []).map(function(it){
       var idx = pfBuscar(it, lista, prov), nv = (idx < 0 && rolActual === 'admin') ? pfNuevo(it, prov) : null;
       if(nv && nv.enLista) idx = -2;
       return { leido: ((it.codigo ? it.codigo + ' · ' : '') + (it.descripcion || '')), cant: Math.max(0, parseInt(it.cantidad, 10) || 0), costo: it.costo > 0 ? it.costo : (nv && idx === -2 ? nv.costo : 0), idx: idx, nuevo: nv, dudoso: !!it.dudoso };
     });
     pfItems._lista = lista; pfItems._remito = j.remito || ''; pfItems._fecha = j.fecha || '';
+    pfItems._ocr = !!textoOCR; pfItems._texto = textoOCR; pfItems._sinRec = sinRec;
     pfRender();
   } catch(e){ document.getElementById('pf-estado').textContent = ''; document.getElementById('pf-error').textContent = '❌ ' + e.message; }
 }
@@ -6887,6 +6937,11 @@ function pfRender(){
     return '<tr style="' + (x.idx === -1 || x.dudoso || (x.idx === -2 && x.nuevo && !x.nuevo.enLista) ? 'background:var(--amber-light)' : '') + '"><td style="padding:4px">' + ctbEsc(x.leido) + (x.dudoso ? ' <span title="Letra poco clara" style="color:var(--amber)">⚠️</span>' : '') + '</td><td style="padding:4px"><select style="width:100%" onchange="pfItems[' + n + '].idx=parseInt(this.value,10);pfRender()">' + sel + '</select>' + nuevoTxt + '</td><td style="padding:4px"><input type="number" min="0" value="' + x.cant + '" style="width:70px" onchange="pfItems[' + n + '].cant=parseInt(this.value,10)||0"></td>' + (admin ? '<td style="padding:4px"><input type="text" inputmode="decimal" value="' + (x.costo ? String(x.costo).replace('.', ',') : '') + '" style="width:90px" onchange="pfItems[' + n + '].costo=parseCosto(this.value)||0"></td>' : '') + '<td style="padding:4px"><button class="btn btn-sm btn-danger" onclick="pfItems.splice(' + n + ',1);pfRender()">✕</button></td></tr>';
   }).join('') + '</tbody></table>' : '';
   document.getElementById('pf-ok').style.display = pfItems.length ? '' : 'none';
+  if(pfItems._ocr){
+    var extra = '<div style="font-size:12px;color:var(--amber);margin-top:8px">⚠️ Leído con el lector gratuito: se equivoca más que el lector con clave. <strong>Revisá cada cantidad</strong> antes de dar el OK.</div>';
+    if(pfItems._sinRec && pfItems._sinRec.length) extra += '<details style="font-size:12px;margin-top:6px"><summary>' + pfItems._sinRec.length + ' línea' + (pfItems._sinRec.length > 1 ? 's' : '') + ' que no pude asociar a ningún producto</summary><div style="white-space:pre-wrap;color:var(--text2);padding:4px 0">' + ctbEsc(pfItems._sinRec.join(String.fromCharCode(10))) + '</div></details>';
+    document.getElementById('pf-tabla').insertAdjacentHTML('beforeend', extra);
+  }
 }
 function pfAceptar(){
   var ok = pfItems.filter(function(x){ return (x.idx >= 0 || (x.idx === -2 && x.nuevo)) && x.cant > 0; });

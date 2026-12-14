@@ -5475,6 +5475,7 @@ function reabrirCierreCaja(){
 }
 // ---- FACTURA A (ARCA) ----
 var faIdx = null, faInfo = null, faEmitiendo = false;
+var FA_CONDICIONES = ['Contado', 'Transferencia bancaria', 'Otros medios de pago electrónico', 'Tarjeta de débito', 'Tarjeta de crédito', 'Cuenta corriente', 'Cheque', 'Otra'];
 function faNumero(f){ return ('0000' + f.pto_vta).slice(-4) + '-' + ('00000000' + f.numero).slice(-8); }
 function faCuitOk(c){
   var s = String(c || '').replace(/[^0-9]/g, ''); if(s.length !== 11) return false;
@@ -5510,7 +5511,7 @@ function faRender(){
   if(p.factura){
     var f = p.factura;
     cuerpo.innerHTML = '<div style="font-size:14px"><strong style="color:var(--green)">✅ Factura A ' + faNumero(f) + (f.homologacion ? ' (de prueba)' : '') + '</strong></div>' +
-      '<div style="font-size:13px;color:var(--text2);margin-top:6px">Cliente: ' + ctbEsc(f.razon) + ' · CUIT ' + ctbEsc(f.cuit) + '<br>Fecha: ' + faFechaAR(f.fecha) + ' · CAE ' + ctbEsc(f.cae) + ' (vence ' + faFechaAR(f.cae_vto) + ')<br>Neto $' + fmt(f.neto) + ' · IVA ' + f.iva_pct + '% $' + fmt(f.iva) + ' · <strong>Total $' + fmt(f.total) + '</strong></div>' +
+      '<div style="font-size:13px;color:var(--text2);margin-top:6px">Cliente: ' + ctbEsc(f.razon) + ' · CUIT ' + ctbEsc(f.cuit) + '<br>Fecha: ' + faFechaAR(f.fecha) + ' · CAE ' + ctbEsc(f.cae) + ' (vence ' + faFechaAR(f.cae_vto) + ')<br>Neto $' + fmt(f.neto) + ' · IVA ' + f.iva_pct + '% $' + fmt(f.iva) + ' · <strong>Total $' + fmt(f.total) + '</strong><br>Forma de pago: ' + ctbEsc(f.cond_venta || '—') + '</div>' +
       '<div style="font-size:12px;color:var(--text3);margin-top:8px">Una boleta con factura emitida no se puede editar ni borrar. Si hay un error, se corrige con una nota de crédito.</div>';
     be.style.display = 'none'; bi.style.display = ''; return;
   }
@@ -5525,6 +5526,7 @@ function faRender(){
   cuerpo.innerHTML =
     '<div style="font-size:13px;margin-bottom:10px;padding:8px 10px;background:var(--bg);border-radius:var(--radius)">' +
       (c ? '<strong>' + ctbEsc(c.nombre) + '</strong><br>CUIT: ' + ctbEsc(c.cuit || '—') + ' · ' + ctbEsc(c.iva || '—') + '<br>' + ctbEsc(c.dir || 'Sin domicilio cargado') : '<strong>' + ctbEsc(p.cliente ? p.cliente.nombre : 'Consumidor final') + '</strong>') + '</div>' +
+    '<div class="form-group" style="margin-bottom:10px"><label>Forma de pago (condición de venta)</label><select id="fa-cv">' + FA_CONDICIONES.map(function(x){ return '<option' + (x === (cfg.fa_cond_venta || 'Contado') ? ' selected' : '') + '>' + x + '</option>'; }).join('') + '</select></div>' +
     '<div class="form-group" style="margin-bottom:10px"><label>Alícuota de IVA</label><select id="fa-pct" onchange="faPreview()"><option value="21"' + (pct === 21 ? ' selected' : '') + '>21 %</option><option value="10.5"' + (pct === 10.5 ? ' selected' : '') + '>10,5 %</option></select></div>' +
     '<div style="margin-bottom:10px;font-size:13px"><label style="display:flex;gap:6px;align-items:center;margin-bottom:4px"><input type="radio" name="fa-incl" value="1"' + (incl ? ' checked' : '') + ' onchange="faPreview()"> Los precios de la boleta <strong>ya incluyen IVA</strong> (la factura da el mismo total)</label>' +
     '<label style="display:flex;gap:6px;align-items:center"><input type="radio" name="fa-incl" value="0"' + (!incl ? ' checked' : '') + ' onchange="faPreview()"> Los precios son <strong>netos</strong> (se suma el IVA al total)</label></div>' +
@@ -5549,12 +5551,12 @@ async function faEmitir(){
   var be = document.getElementById('fa-btn-emitir'); be.disabled = true; be.textContent = '⏳ Emitiendo...';
   document.getElementById('fa-error').textContent = '';
   try {
-    var r = await apiFetch(API + '/api/factura-a', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ numero: p.numero, iva_pct: q.pct, iva_incluido: q.incl }) });
+    var r = await apiFetch(API + '/api/factura-a', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ numero: p.numero, iva_pct: q.pct, iva_incluido: q.incl, cond_venta: document.getElementById('fa-cv').value }) });
     var j = await r.json().catch(function(){ return {}; });
     if(!r.ok || !j.factura){ document.getElementById('fa-error').textContent = '❌ ' + (j.error || 'No se pudo emitir la factura.'); be.disabled = false; be.textContent = '🧾 Emitir Factura A'; faEmitiendo = false; return; }
     p.factura = j.factura;
     if(!db.config) db.config = {};
-    db.config.fa_iva_incluido = q.incl; db.config.fa_iva_pct = q.pct;
+    db.config.fa_iva_incluido = q.incl; db.config.fa_iva_pct = q.pct; db.config.fa_cond_venta = (j.factura && j.factura.cond_venta) || 'Contado';
     registrarActividad('presupuesto', 'Emitió Factura A de la boleta #' + p.numero, 'FA ' + faNumero(j.factura) + ' | CAE ' + j.factura.cae + ' | Total $' + fmt(j.factura.total) + (j.factura.homologacion ? ' (PRUEBA)' : ''));
     guardar();
     be.textContent = '🧾 Emitir Factura A'; faEmitiendo = false;
@@ -5589,7 +5591,7 @@ function faHtmlFactura(p, emisor, qrImg){
       '<td style="' + td + 'width:8%;text-align:center;vertical-align:top"><div style="font-size:34px;font-weight:700;line-height:1">A</div><div style="font-size:10px">COD. 01</div></td>' +
       '<td style="' + td + 'width:46%;vertical-align:top"><div style="font-size:18px;font-weight:700">FACTURA</div><div style="margin-top:4px"><strong>Punto de Venta:</strong> ' + ('0000' + f.pto_vta).slice(-4) + ' &nbsp; <strong>Comp. Nro:</strong> ' + ('00000000' + f.numero).slice(-8) + '</div><div><strong>Fecha de Emisión:</strong> ' + faFechaAR(f.fecha) + '</div><div style="margin-top:4px"><strong>CUIT:</strong> ' + ctbEsc(emisor.cuit || '') + '</div><div><strong>Ingresos Brutos:</strong> ' + ctbEsc(emisor.iibb || '') + '</div><div><strong>Inicio de Actividades:</strong> ' + ctbEsc(emisor.inicio_act || '') + '</div></td>' +
     '</tr></table>' +
-    '<table style="width:100%;border-collapse:collapse;margin-top:6px"><tr><td style="' + td + '"><div><strong>CUIT:</strong> ' + ctbEsc(f.cuit) + ' &nbsp; <strong>Apellido y Nombre / Razón Social:</strong> ' + ctbEsc(f.razon) + '</div><div style="margin-top:3px"><strong>Condición frente al IVA:</strong> ' + ctbEsc(f.cond_iva) + ' &nbsp; <strong>Domicilio:</strong> ' + ctbEsc(f.domicilio || '') + '</div><div style="margin-top:3px"><strong>Condición de venta:</strong> Otra · <strong>Remito/Boleta Nº:</strong> ' + p.numero + '</div></td></tr></table>' +
+    '<table style="width:100%;border-collapse:collapse;margin-top:6px"><tr><td style="' + td + '"><div><strong>CUIT:</strong> ' + ctbEsc(f.cuit) + ' &nbsp; <strong>Apellido y Nombre / Razón Social:</strong> ' + ctbEsc(f.razon) + '</div><div style="margin-top:3px"><strong>Condición frente al IVA:</strong> ' + ctbEsc(f.cond_iva) + ' &nbsp; <strong>Domicilio:</strong> ' + ctbEsc(f.domicilio || '') + '</div><div style="margin-top:3px"><strong>Condición de venta:</strong> ' + ctbEsc(f.cond_venta || 'Otra') + ' · <strong>Remito/Boleta Nº:</strong> ' + p.numero + '</div></td></tr></table>' +
     '<table style="width:100%;border-collapse:collapse;margin-top:6px"><thead><tr style="background:#ddd">' + ['Código', 'Producto / Servicio', 'Cant.', 'Precio Unit.', 'Subtotal', 'Alíc. IVA', 'Subtotal c/IVA'].map(function(h, k){ return '<th style="' + td + (k > 1 ? 'text-align:right' : 'text-align:left') + '">' + h + '</th>'; }).join('') + '</tr></thead><tbody>' + lineas + '</tbody></table>' +
     '<table style="width:46%;margin:10px 0 0 auto;border-collapse:collapse"><tr><td style="' + td + '">Importe Neto Gravado: $</td><td style="' + td + 'text-align:right">' + fmt(f.neto) + '</td></tr><tr><td style="' + td + '">IVA ' + pct + '%: $</td><td style="' + td + 'text-align:right">' + fmt(f.iva) + '</td></tr><tr><td style="' + td + 'font-weight:700">Importe Total: $</td><td style="' + td + 'text-align:right;font-weight:700">' + fmt(f.total) + '</td></tr></table>' +
     '<table style="width:100%;margin-top:18px"><tr><td style="width:130px;vertical-align:top">' + (qrImg ? '<img src="' + qrImg + '" style="width:120px;height:120px">' : '') + '</td><td style="vertical-align:top;font-size:12px"><div style="font-weight:700;font-size:13px">Comprobante Autorizado</div><div style="margin-top:6px"><strong>CAE Nº:</strong> ' + ctbEsc(f.cae) + '</div><div><strong>Fecha de Vto. de CAE:</strong> ' + faFechaAR(f.cae_vto) + '</div></td></tr></table></div>';
@@ -8275,6 +8277,8 @@ app.post('/api/factura-a', requerirAuth, async (req, res) => {
     if(String(req.headers['x-protocolo'] || '') !== PROTOCOLO) return res.status(426).json({ error: 'Hay una versión nueva del sistema. Recargá la página con Ctrl+Shift+R.', version: true });
     if(!esAdminNivel(req.user.nivel)) throw errHttp(403, 'Solo el administrador puede facturar');
     const b = req.body || {}, pct = Number(b.iva_pct), incluido = !!b.iva_incluido;
+    const CONDS = ['Contado', 'Transferencia bancaria', 'Otros medios de pago electrónico', 'Tarjeta de débito', 'Tarjeta de crédito', 'Cuenta corriente', 'Cheque', 'Otra'];
+    const condVenta = CONDS.indexOf(b.cond_venta) >= 0 ? b.cond_venta : 'Contado';
     if(pct !== 21 && pct !== 10.5) throw errHttp(400, 'Elegí la alícuota de IVA (21 % o 10,5 %)');
     let out = null;
     await conLock(async () => {
@@ -8303,7 +8307,7 @@ app.post('/api/factura-a', requerirAuth, async (req, res) => {
         throw e;
       }
       p.factura = { tipo: 'A', cbte_tipo: 1, pto_vta: r.pto_vta, numero: r.numero, cae: r.cae, cae_vto: r.cae_vto, fecha: r.fecha,
-        cuit: String(c.cuit).replace(/[^0-9]/g, ''), razon: c.nombre, cond_iva: c.iva, domicilio: c.dir || '', neto, iva, iva_pct: pct, total, iva_incluido: incluido,
+        cuit: String(c.cuit).replace(/[^0-9]/g, ''), razon: c.nombre, cond_iva: c.iva, domicilio: c.dir || '', neto, iva, iva_pct: pct, total, iva_incluido: incluido, cond_venta: condVenta,
         homologacion: arca.info().ambiente !== 'produccion', emitida: new Date().toISOString(), por: req.user.nombre || req.user.nivel };
       delete p.factura_pendiente;
       await escribirTabla('presupuestos', pres);

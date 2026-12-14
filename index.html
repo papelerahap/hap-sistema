@@ -1195,17 +1195,17 @@ tr.pg-del .pg-in { text-decoration: line-through; color: var(--text3); }
 <div class="modal-backdrop" id="modal-cierrecaja">
   <div class="modal" style="max-width:460px">
     <h3>🔒 Cerrar caja</h3>
-    <div style="font-size:12px;color:var(--text3);margin-bottom:12px">Contá lo que hay y dá el OK de cada medio. Si los dos coinciden con el sistema, la caja se cierra y esos movimientos ya no se pueden modificar. Después podés seguir cargando y cerrar de nuevo.</div>
+    <div style="font-size:12px;color:var(--text3);margin-bottom:12px">Cada medio se cierra por separado: escribí lo que hay y apretá <strong>OK y cerrar</strong> en el que quieras. Si coincide con el sistema, ese medio se cierra y sus movimientos ya no se pueden modificar. El otro medio lo podés cerrar más tarde.</div>
     <div style="font-size:13px;margin-bottom:14px"><strong>Se cierra hasta el último movimiento cargado.</strong> Los movimientos que cargues después se pueden modificar hasta el próximo cierre.</div>
     <input type="hidden" id="cc-fecha" value="9999-12-31">
     <div style="border:1px solid var(--border);border-radius:var(--radius);padding:10px 12px;margin-bottom:10px">
       <div style="display:flex;justify-content:space-between;font-size:13px"><strong>💵 Efectivo</strong><span>Sistema: <strong id="cc-sis-ef">$0</strong></span></div>
-      <div style="display:flex;gap:8px;margin-top:8px"><input type="text" inputmode="decimal" id="cc-ef" placeholder="¿Cuánto hay en efectivo?" oninput="ccEditado('ef')" style="flex:1"><button class="btn btn-green" id="cc-btn-ef" onclick="ccConfirmar('ef')">OK</button></div>
+      <div style="display:flex;gap:8px;margin-top:8px"><input type="text" inputmode="decimal" id="cc-ef" placeholder="¿Cuánto hay en efectivo?" oninput="ccEditado('ef')" style="flex:1"><button class="btn btn-green" id="cc-btn-ef" onclick="ccConfirmar('ef')">OK y cerrar</button></div>
       <div id="cc-msg-ef" style="font-size:12px;margin-top:6px"></div>
     </div>
     <div style="border:1px solid var(--border);border-radius:var(--radius);padding:10px 12px;margin-bottom:6px">
       <div style="display:flex;justify-content:space-between;font-size:13px"><strong>🏦 Transferencia</strong><span>Sistema: <strong id="cc-sis-tr">$0</strong></span></div>
-      <div style="display:flex;gap:8px;margin-top:8px"><input type="text" inputmode="decimal" id="cc-tr" placeholder="¿Cuánto hay en el banco / cuenta?" oninput="ccEditado('tr')" style="flex:1"><button class="btn btn-green" id="cc-btn-tr" onclick="ccConfirmar('tr')">OK</button></div>
+      <div style="display:flex;gap:8px;margin-top:8px"><input type="text" inputmode="decimal" id="cc-tr" placeholder="¿Cuánto hay en el banco / cuenta?" oninput="ccEditado('tr')" style="flex:1"><button class="btn btn-green" id="cc-btn-tr" onclick="ccConfirmar('tr')">OK y cerrar</button></div>
       <div id="cc-msg-tr" style="font-size:12px;margin-top:6px"></div>
     </div>
     <div class="modal-footer"><button class="btn" onclick="cerrarModales()">Cancelar</button></div>
@@ -5410,7 +5410,7 @@ async function guardarMovimiento(){
 function cajaCerradaHasta(){ var m = ''; (db.cierres_caja || []).forEach(function(c){ if(c && c.fecha > m) m = c.fecha; }); return m; }
 // un movimiento queda cerrado cuando entra en un cierre (se marca con cierre_caja); lo que se carga despues queda abierto hasta el proximo cierre
 function movCajaCerrado(m){ return !!m && !!m.cierre_caja; }
-function movsSinCerrarHasta(iso){ return (db.caja || []).filter(function(m){ var d = parseFechaAR(m.fecha); return !m.cierre_caja && d && fechaISO(d) <= iso; }); }
+function movsSinCerrarHasta(iso, med){ return (db.caja || []).filter(function(m){ var d = parseFechaAR(m.fecha); if(med && ((m.medio === 'Efectivo') !== (med === 'ef'))) return false; return !m.cierre_caja && d && fechaISO(d) <= iso; }); }
 // cierres hechos antes de que existiera la marca: se marcan sus movimientos (solo lo hace el administrador)
 function migrarCierresCaja(){
   if(rolActual !== 'admin' || !(db.cierres_caja || []).length) return false;
@@ -5455,8 +5455,9 @@ function ccRefrescar(){
   });
 }
 function ccConfirmar(m){
-  var f = '9999-12-31'; // se cierra todo lo cargado hasta ahora, sin importar la fecha de cada movimiento
-  if(!movsSinCerrarHasta(f).length){ alert('No hay movimientos nuevos para cerrar desde el último cierre.'); return; }
+  var f = '9999-12-31'; // se cierra todo lo cargado hasta ahora de ese medio, sin importar la fecha de cada movimiento
+  var nombreMedio = m === 'ef' ? 'efectivo' : 'transferencia';
+  if(!movsSinCerrarHasta(f, m).length){ alert('No hay movimientos nuevos de ' + nombreMedio + ' para cerrar desde el último cierre.'); return; }
   var s = saldosCajaHasta(f);
   var val = parseCosto(document.getElementById('cc-' + m).value);
   var msg = document.getElementById('cc-msg-' + m);
@@ -5470,16 +5471,17 @@ function ccConfirmar(m){
   }
   ccOk[m] = true;
   ccRefrescar();
-  if(ccOk.ef && ccOk.tr) ccCerrar(f, s);
+  ccCerrar(m, f, s);
 }
-function ccCerrar(f, s){
-  if(!confirm('Efectivo y transferencia coinciden.' + String.fromCharCode(10) + String.fromCharCode(10) + '¿Cerrar la caja hasta el último movimiento cargado? Los movimientos cargados hasta ahora ya no se van a poder modificar. Lo que cargues después queda abierto hasta el próximo cierre.')) return;
+function ccCerrar(m, f, s){
+  var nombreMedio = m === 'ef' ? 'efectivo' : 'transferencia';
+  if(!confirm('El ' + nombreMedio + ' coincide con el sistema.' + String.fromCharCode(10) + String.fromCharCode(10) + '¿Cerrar el ' + nombreMedio + ' hasta el último movimiento cargado? Esos movimientos ya no se van a poder modificar. Lo que cargues después queda abierto hasta el próximo cierre. El otro medio no se toca.')) return;
   if(!db.cierres_caja) db.cierres_caja = [];
   var cid = 'cc' + Date.now() + Math.random().toString(36).slice(2, 5);
-  var movsCerradosAhora = movsSinCerrarHasta(f).length;
-  movsSinCerrarHasta(f).forEach(function(m){ m.cierre_caja = cid; });
-  db.cierres_caja.push({ id: cid, efectivo: s.ef, transferencia: s.tr, creado: new Date().toISOString(), marcado: true, fecha: fechaISO(new Date()) });
-  registrarActividad('caja', 'Cerró la caja (' + movsCerradosAhora + ' movimientos)', 'Efectivo $' + fmt(s.ef) + ' | Transferencia $' + fmt(s.tr));
+  var aCerrar = movsSinCerrarHasta(f, m), movsCerradosAhora = aCerrar.length;
+  aCerrar.forEach(function(x){ x.cierre_caja = cid; });
+  db.cierres_caja.push({ id: cid, medio: nombreMedio, efectivo: m === 'ef' ? s.ef : null, transferencia: m === 'tr' ? s.tr : null, creado: new Date().toISOString(), marcado: true, fecha: fechaISO(new Date()) });
+  registrarActividad('caja', 'Cerró la caja de ' + nombreMedio + ' (' + movsCerradosAhora + ' movimientos)', (m === 'ef' ? 'Efectivo $' + fmt(s.ef) : 'Transferencia $' + fmt(s.tr)));
   guardar().then(function(ok){ if(!ok) alert('El cierre quedó SOLO en esta computadora: no se pudo guardar en el servidor. No refresques la página; se reintenta solo.'); });
   cerrarModales(); renderCaja();
 }
@@ -5487,10 +5489,10 @@ function reabrirCierreCaja(){
   if(!esAdminReal()) return;
   var ult = null; (db.cierres_caja || []).forEach(function(c){ if(!ult || String(c.creado || '') > String(ult.creado || '')) ult = c; });
   if(!ult) return;
-  if(!confirm('¿Reabrir el cierre del ' + fmtFechaISO(ult.fecha) + '? Esos días van a poder modificarse otra vez.')) return;
+  if(!confirm('¿Reabrir el último cierre' + (ult.medio ? ' (' + ult.medio + ')' : '') + ' del ' + fmtFechaISO(ult.fecha) + '? Esos movimientos van a poder modificarse otra vez.')) return;
   db.cierres_caja = db.cierres_caja.filter(function(c){ return c !== ult; });
   (db.caja || []).forEach(function(m){ if(m.cierre_caja === ult.id) delete m.cierre_caja; });
-  registrarActividad('caja', 'Reabrió el cierre de caja del ' + fmtFechaISO(ult.fecha), 'Efectivo $' + fmt(ult.efectivo) + ' | Transferencia $' + fmt(ult.transferencia));
+  registrarActividad('caja', 'Reabrió el cierre de caja' + (ult.medio ? ' de ' + ult.medio : '') + ' del ' + fmtFechaISO(ult.fecha), (ult.efectivo != null ? 'Efectivo $' + fmt(ult.efectivo) : '') + (ult.efectivo != null && ult.transferencia != null ? ' | ' : '') + (ult.transferencia != null ? 'Transferencia $' + fmt(ult.transferencia) : ''));
   guardar().then(function(ok){ if(!ok) alert('No se pudo guardar en el servidor. No refresques la página; se reintenta solo.'); });
   renderCaja();
 }
@@ -5700,7 +5702,7 @@ function renderCaja(){
   var cinfo=document.getElementById('caja-cierre-info'), hastaC=cajaCerradaHasta();
   if(cinfo){
     var ucc=null; (db.cierres_caja||[]).forEach(function(c){ if(!ucc || String(c.creado||'')>String(ucc.creado||'')) ucc=c; });
-    if(hastaC && ucc){ var dcc=ucc.creado?new Date(ucc.creado):null; cinfo.style.display='flex'; cinfo.innerHTML='🔒 <strong>Último cierre de caja: '+(dcc?dcc.toLocaleDateString('es-AR')+' '+dcc.toLocaleTimeString('es-AR',{hour:'2-digit',minute:'2-digit'}):fmtFechaISO(hastaC))+'</strong> — lo cerrado no se puede modificar; lo que cargues después queda abierto hasta el próximo cierre.'+(esAdminReal()?' <button class="btn btn-sm" onclick="reabrirCierreCaja()">↩️ Reabrir último cierre</button>':''); }
+    if(hastaC && ucc){ var dcc=ucc.creado?new Date(ucc.creado):null; cinfo.style.display='flex'; cinfo.innerHTML='🔒 <strong>Último cierre de caja'+(ucc.medio?' ('+ucc.medio+')':'')+': '+(dcc?dcc.toLocaleDateString('es-AR')+' '+dcc.toLocaleTimeString('es-AR',{hour:'2-digit',minute:'2-digit'}):fmtFechaISO(hastaC))+'</strong> — lo cerrado no se puede modificar; lo que cargues después queda abierto hasta el próximo cierre.'+(esAdminReal()?' <button class="btn btn-sm" onclick="reabrirCierreCaja()">↩️ Reabrir último cierre</button>':''); }
     else cinfo.style.display='none';
   }
   var bcc=document.getElementById('btn-cerrar-caja'); if(bcc) bcc.style.display=(rolActual==='admin')?'':'none';

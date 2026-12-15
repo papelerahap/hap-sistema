@@ -1235,6 +1235,19 @@ tr.pg-del .pg-in { text-decoration: line-through; color: var(--text3); }
     <div class="modal-footer"><button class="btn" onclick="cerrarModales()">Cancelar</button></div>
   </div>
 </div>
+<div class="modal-backdrop" id="modal-factura-libre">
+  <div class="modal modal-wide">
+    <h3 id="fl-titulo">🧾 Factura A sin compra</h3>
+    <div id="fl-ambiente" style="margin-bottom:10px"></div>
+    <div id="fl-cuerpo"></div>
+    <div id="fl-error" style="color:var(--red);font-size:13px;margin-top:8px;white-space:pre-wrap"></div>
+    <div class="modal-footer">
+      <button class="btn" onclick="cerrarModales()">Cerrar</button>
+      <button class="btn" id="fl-btn-imprimir" onclick="flImprimir()" style="display:none">🖨️ Imprimir factura</button>
+      <button class="btn btn-green" id="fl-btn-emitir" onclick="flEmitir()">🧾 Emitir Factura A</button>
+    </div>
+  </div>
+</div>
 <div class="modal-backdrop" id="modal-factura-a">
   <div class="modal" style="max-width:520px">
     <h3 id="fa-titulo">🧾 Factura A</h3>
@@ -2120,7 +2133,7 @@ function avisoServidor(ok){
   }
 }
 var snapSync = null;
-var CLAVES_REG = { presupuestos: 'numero', caja: 'id', prov_movs: 'id', recordatorios: 'id', productos: 'id', clientes: 'id' };
+var CLAVES_REG = { facturas_libres: 'id', presupuestos: 'numero', caja: 'id', prov_movs: 'id', recordatorios: 'id', productos: 'id', clientes: 'id' };
 function stampIdsLegacy(arr, prefijo, sigFn){
   var vistos = {};
   (arr || []).forEach(function(r){
@@ -2244,6 +2257,7 @@ async function cargarDesdeServidor() {
       if(!db.controles_stock) db.controles_stock = [];
       if(!db.cierres) db.cierres = [];
       if(!db.cierres_caja) db.cierres_caja = [];
+      if(!db.facturas_libres) db.facturas_libres = [];
       if(!db.prov_movs) db.prov_movs = [];
       if(!db.recordatorios) db.recordatorios = [];
       ordenarDatos();
@@ -2279,7 +2293,7 @@ function showSection(id, el) {
 let editIdx = null;
 function cerrarModales() { document.querySelectorAll('.modal-backdrop').forEach(m => m.classList.remove('open')); editIdx = null; }
 // Las ventanas donde se carga o edita algo NO se cierran al hacer clic afuera: solo con sus botones (Confirmar / Cancelar)
-var MODALES_FIJOS = ['modal-presupuesto','modal-pedido','modal-pedido-foto','modal-pago','modal-movimiento','modal-provmov','modal-producto','modal-cliente','modal-proveedor','modal-cobro','modal-pase','modal-medio','modal-masiva','modal-cierrecaja','modal-factura-a','modal-asignar-prod','modal-agrupar'];
+var MODALES_FIJOS = ['modal-presupuesto','modal-pedido','modal-pedido-foto','modal-pago','modal-movimiento','modal-provmov','modal-producto','modal-cliente','modal-proveedor','modal-cobro','modal-pase','modal-medio','modal-masiva','modal-cierrecaja','modal-factura-a','modal-factura-libre','modal-asignar-prod','modal-agrupar'];
 document.querySelectorAll('.modal-backdrop').forEach(m => m.addEventListener('click', e => { if(e.target===m && MODALES_FIJOS.indexOf(m.id) < 0) cerrarModales(); }));
 
 function fmt(n) { return (parseFloat(n)||0).toLocaleString('es-AR',{minimumFractionDigits:2,maximumFractionDigits:2}); }
@@ -2764,6 +2778,7 @@ function renderClientes(){
       <td style="font-size:12px">\${c.dir||'—'}</td>
       <td style="white-space:nowrap">
         <button class="btn btn-sm" onclick="verHistorialCliente(\${realIdx})" title="Historial de boletas">📜 Historial</button>
+        \${rolActual==='admin'?\`<button class="btn btn-sm" onclick="abrirFacturaLibre(\${realIdx})" title="Emitir una Factura A a este cliente sin que haya una compra (conceptos e importe a mano)">🧾 Facturar sin compra</button>\`:''}
         <button class="btn btn-sm" onclick="abrirModalCliente(\${realIdx})">✏️</button>
         <button class="btn btn-sm btn-danger" onclick="eliminarCliente(\${realIdx})">🗑️</button>
       </td>
@@ -5475,6 +5490,107 @@ function reabrirCierreCaja(){
 }
 // ---- FACTURA A (ARCA) ----
 var faIdx = null, faInfo = null, faEmitiendo = false;
+// ---- FACTURA A SIN COMPRA (desde Clientes): conceptos e importe a mano, sin crear boleta ----
+var flCli = null, flLineas = [], flIntento = '', flEmitida = null, flEmitiendo = false;
+async function abrirFacturaLibre(idx){
+  if(rolActual !== 'admin') return;
+  var c = db.clientes[idx]; if(!c) return;
+  flCli = c; flLineas = [{ nombre: 'Artículos de papelera y polietileno', cant: 1, precio: 0 }]; flEmitida = null;
+  flIntento = 'fl' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+  document.getElementById('fl-error').textContent = '';
+  document.getElementById('fl-titulo').textContent = '🧾 Factura A sin compra — ' + c.nombre;
+  document.getElementById('modal-factura-libre').classList.add('open');
+  document.getElementById('fl-cuerpo').innerHTML = '<div style="color:var(--text3)">⏳ Consultando...</div>';
+  document.getElementById('fl-btn-emitir').style.display = 'none'; document.getElementById('fl-btn-imprimir').style.display = 'none';
+  try { var r = await apiFetch(API + '/api/factura-a/info'); faInfo = await r.json(); } catch(e){ faInfo = { configurado: false, faltan: ['No se pudo consultar al servidor'] }; }
+  flRender();
+}
+function flTotales(){
+  var q = flParams(), base = flLineas.reduce(function(s, l){ return s + (Number(l.cant) || 0) * (Number(l.precio) || 0); }, 0);
+  return faCalcular(base, q.pct, q.incl);
+}
+function flParams(){ var pe = document.getElementById('fl-pct'), r = document.querySelector('input[name="fl-incl"]:checked'); return { pct: pe ? (parseFloat(pe.value) || 21) : 21, incl: r ? r.value === '1' : ((db.config || {}).fa_iva_incluido !== false) }; }
+function flRender(){
+  var c = flCli, cuerpo = document.getElementById('fl-cuerpo'), be = document.getElementById('fl-btn-emitir'), bi = document.getElementById('fl-btn-imprimir');
+  document.getElementById('fl-ambiente').innerHTML = (faInfo && faInfo.ambiente === 'homologacion') ? '<div style="background:var(--amber-light);color:var(--amber);padding:8px 10px;border-radius:var(--radius);font-size:13px"><strong>MODO PRUEBA (homologación de ARCA):</strong> las facturas que emitas ahora no tienen validez fiscal.</div>' : '';
+  var previas = (db.facturas_libres || []).filter(function(x){ return x.factura && x.cliente_id === c.id; }).slice().reverse();
+  var hist = previas.length ? '<div style="margin-top:14px;font-size:13px"><strong>Facturas sin compra ya emitidas a este cliente</strong>' + previas.map(function(x){ return '<div style="display:flex;justify-content:space-between;gap:8px;padding:4px 0;border-bottom:1px solid var(--border)"><span>FA ' + faNumero(x.factura) + ' · ' + faFechaAR(x.factura.fecha) + ' · $' + fmt(x.factura.total) + (x.factura.homologacion ? ' (prueba)' : '') + '</span><button class="btn btn-sm" onclick="flImprimir(\\'' + x.id + '\\')">🖨️</button></div>'; }).join('') + '</div>' : '';
+  if(flEmitida){
+    var f = flEmitida.factura;
+    cuerpo.innerHTML = '<div style="font-size:14px"><strong style="color:var(--green)">✅ Factura A ' + faNumero(f) + (f.homologacion ? ' (de prueba)' : '') + '</strong></div><div style="font-size:13px;color:var(--text2);margin-top:6px">CAE ' + ctbEsc(f.cae) + ' (vence ' + faFechaAR(f.cae_vto) + ')<br>Neto $' + fmt(f.neto) + ' · IVA ' + f.iva_pct + '% $' + fmt(f.iva) + ' · <strong>Total $' + fmt(f.total) + '</strong><br>Forma de pago: ' + ctbEsc(f.cond_venta || '—') + '</div>' + hist;
+    be.style.display = 'none'; bi.style.display = ''; bi.onclick = function(){ flImprimir(flEmitida.id); }; return;
+  }
+  var problemas = [];
+  if(!faCuitOk(c.cuit)) problemas.push('El CUIT de ' + c.nombre + ' está vacío o no es válido. Corregilo en Clientes.');
+  if(c.iva !== 'Responsable Inscripto' && c.iva !== 'Monotributista') problemas.push('Su condición de IVA es "' + (c.iva || 'sin cargar') + '": la Factura A se emite a Responsables Inscriptos o Monotributistas.');
+  if(faInfo && !faInfo.configurado) problemas.push('Falta configurar ARCA en el servidor (variables en Render): ' + (faInfo.faltan || []).join(', '));
+  var cfg = db.config || {}, incl = cfg.fa_iva_incluido !== false, pct = cfg.fa_iva_pct === 10.5 ? 10.5 : 21;
+  cuerpo.innerHTML =
+    '<div style="font-size:13px;margin-bottom:10px;padding:8px 10px;background:var(--bg);border-radius:var(--radius)"><strong>' + ctbEsc(c.nombre) + '</strong><br>CUIT: ' + ctbEsc(c.cuit || '—') + ' · ' + ctbEsc(c.iva || '—') + '<br>' + ctbEsc(c.dir || 'Sin domicilio cargado') + '</div>' +
+    '<div style="font-size:12px;font-weight:600;color:var(--text2);margin-bottom:4px">CONCEPTOS A FACTURAR</div><div id="fl-lineas"></div>' +
+    '<button class="btn btn-sm" type="button" onclick="flAgregar()" style="margin:6px 0 12px">+ Agregar renglón</button>' +
+    '<div class="form-row" style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:10px"><div class="form-group" style="flex:1;min-width:180px"><label>Forma de pago</label><select id="fl-cv">' + FA_CONDICIONES.map(function(x){ return '<option' + (x === (cfg.fa_cond_venta || 'Contado') ? ' selected' : '') + '>' + x + '</option>'; }).join('') + '</select></div>' +
+    '<div class="form-group" style="flex:1;min-width:140px"><label>Alícuota de IVA</label><select id="fl-pct" onchange="flPreview()"><option value="21"' + (pct === 21 ? ' selected' : '') + '>21 %</option><option value="10.5"' + (pct === 10.5 ? ' selected' : '') + '>10,5 %</option></select></div></div>' +
+    '<div style="margin-bottom:10px;font-size:13px"><label style="display:flex;gap:6px;align-items:center;margin-bottom:4px"><input type="radio" name="fl-incl" value="1"' + (incl ? ' checked' : '') + ' onchange="flPreview()"> Los precios <strong>ya incluyen IVA</strong></label><label style="display:flex;gap:6px;align-items:center"><input type="radio" name="fl-incl" value="0"' + (!incl ? ' checked' : '') + ' onchange="flPreview()"> Los precios son <strong>netos</strong> (se suma el IVA)</label></div>' +
+    '<div id="fl-preview" style="font-size:14px;border:1px solid var(--border);border-radius:var(--radius);padding:8px 10px"></div>' +
+    (problemas.length ? '<div style="color:var(--red);font-size:13px;margin-top:10px">' + problemas.map(function(x){ return '⚠️ ' + ctbEsc(x); }).join('<br>') + '</div>' : '') + hist;
+  be.style.display = ''; bi.style.display = 'none'; be.disabled = problemas.length > 0;
+  flRenderLineas(); flPreview();
+}
+function flRenderLineas(){
+  document.getElementById('fl-lineas').innerHTML = flLineas.map(function(l, i){
+    return '<div style="display:flex;gap:6px;margin-bottom:6px;align-items:center"><input type="text" placeholder="Concepto (ej: Flete, Servicio, Mercadería)" value="' + ctbEsc(l.nombre).replace(/"/g, '&quot;') + '" style="flex:1;min-width:0" oninput="flLineas[' + i + '].nombre=this.value"><input type="number" min="0" step="any" value="' + l.cant + '" style="width:70px" title="Cantidad" oninput="flLineas[' + i + '].cant=parseFloat(this.value)||0;flPreview()"><input type="text" inputmode="decimal" placeholder="Precio unit." value="' + (l.precio ? String(l.precio).replace('.', ',') : '') + '" style="width:110px" oninput="flLineas[' + i + '].precio=parseCosto(this.value)||0;flPreview()">' + (flLineas.length > 1 ? '<button class="btn btn-sm btn-danger" type="button" onclick="flLineas.splice(' + i + ',1);flRenderLineas();flPreview()">✕</button>' : '') + '</div>';
+  }).join('');
+}
+function flAgregar(){ flLineas.push({ nombre: '', cant: 1, precio: 0 }); flRenderLineas(); }
+function flPreview(){
+  var t = flTotales(), q = flParams();
+  document.getElementById('fl-preview').innerHTML = 'Importe neto gravado: <strong>$' + fmt(t.neto) + '</strong><br>IVA ' + q.pct + ' %: <strong>$' + fmt(t.iva) + '</strong><br>Total de la factura: <strong style="font-size:16px">$' + fmt(t.total) + '</strong>';
+}
+async function flEmitir(){
+  if(flEmitiendo || flEmitida) return;
+  var lineas = flLineas.filter(function(l){ return String(l.nombre || '').trim() || l.precio; });
+  if(!lineas.length || lineas.some(function(l){ return !String(l.nombre || '').trim() || !(l.cant > 0) || !(l.precio > 0); })){ document.getElementById('fl-error').textContent = '❌ Completá cada renglón con concepto, cantidad y precio mayores a cero.'; return; }
+  var q = flParams(), t = flTotales(), NL = String.fromCharCode(10);
+  if(!confirm('¿Emitir la Factura A a ' + flCli.nombre + ' por $' + fmt(t.total) + ' (sin compra)?' + NL + NL + (faInfo && faInfo.ambiente === 'homologacion' ? 'Es una factura de PRUEBA (sin validez fiscal).' : 'Una vez emitida NO se puede borrar ni editar: se corrige con una nota de crédito.'))) return;
+  flEmitiendo = true; var be = document.getElementById('fl-btn-emitir'); be.disabled = true; be.textContent = '⏳ Emitiendo...';
+  document.getElementById('fl-error').textContent = '';
+  try {
+    var r = await apiFetch(API + '/api/factura-a-libre', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ cliente_id: flCli.id, intento: flIntento, lineas: lineas.map(function(l){ return { nombre: String(l.nombre).trim(), cant: l.cant, precio: l.precio }; }), iva_pct: q.pct, iva_incluido: q.incl, cond_venta: document.getElementById('fl-cv').value }) });
+    var j = await r.json().catch(function(){ return {}; });
+    if(!r.ok || !j.registro){ document.getElementById('fl-error').textContent = '❌ ' + (j.error || 'No se pudo emitir la factura.'); be.disabled = false; be.textContent = '🧾 Emitir Factura A'; flEmitiendo = false; return; }
+    flEmitida = j.registro;
+    if(!db.facturas_libres) db.facturas_libres = [];
+    var ix = db.facturas_libres.findIndex(function(x){ return x.id === flEmitida.id; }); if(ix >= 0) db.facturas_libres[ix] = flEmitida; else db.facturas_libres.push(flEmitida);
+    if(!db.config) db.config = {};
+    db.config.fa_iva_incluido = q.incl; db.config.fa_iva_pct = q.pct; db.config.fa_cond_venta = flEmitida.factura.cond_venta || 'Contado';
+    registrarActividad('presupuesto', 'Emitió Factura A sin compra a ' + flCli.nombre, 'FA ' + faNumero(flEmitida.factura) + ' | CAE ' + flEmitida.factura.cae + ' | Total $' + fmt(flEmitida.factura.total) + (flEmitida.factura.homologacion ? ' (PRUEBA)' : ''));
+    guardar();
+    be.textContent = '🧾 Emitir Factura A'; flEmitiendo = false;
+    flRender();
+  } catch(e){
+    document.getElementById('fl-error').textContent = '❌ No se pudo comunicar con el servidor: ' + e.message + String.fromCharCode(10) + 'Puede que la factura se haya emitido igual. No cierres esta ventana: apretá Emitir de nuevo y el sistema revisa antes de duplicar.';
+    be.disabled = false; be.textContent = '🧾 Emitir Factura A'; flEmitiendo = false;
+  }
+}
+async function flImprimir(id){
+  var reg = (db.facturas_libres || []).find(function(x){ return x.id === (id || (flEmitida && flEmitida.id)); }) || flEmitida;
+  if(!reg || !reg.factura) return;
+  var emisor = (faInfo && faInfo.emisor) || {};
+  if(!faInfo){ try { var rr = await apiFetch(API + '/api/factura-a/info'); faInfo = await rr.json(); emisor = faInfo.emisor || {}; } catch(e){} }
+  var f = reg.factura;
+  var pObj = { numero: '—', lineas: (reg.lineas || []).map(function(l){ return { cod: '', nombre: l.nombre, cant: l.cant, precio: l.precio, importe: Math.round(l.cant * l.precio * 100) / 100 }; }), factura: f };
+  var qrUrl = 'https://www.afip.gob.ar/fe/qr/?p=' + btoa(JSON.stringify({ ver: 1, fecha: f.fecha.slice(0, 4) + '-' + f.fecha.slice(4, 6) + '-' + f.fecha.slice(6, 8), cuit: Number(emisor.cuit || 0), ptoVta: f.pto_vta, tipoCmp: 1, nroCmp: f.numero, importe: f.total, moneda: 'PES', ctz: 1, tipoDocRec: 80, nroDocRec: Number(f.cuit), tipoCodAut: 'E', codAut: Number(f.cae) }));
+  faCargarQR(function(){
+    var img = '';
+    try { if(window.qrcode){ var qr = window.qrcode(0, 'M'); qr.addData(qrUrl); qr.make(); img = qr.createDataURL(4, 0); } } catch(e){}
+    document.getElementById('print-area').innerHTML = faHtmlFactura(pObj, emisor, img);
+    var mo = document.getElementById('modal-factura-libre'); mo.classList.remove('open');
+    var volver = function(){ window.removeEventListener('afterprint', volver); mo.classList.add('open'); };
+    window.addEventListener('afterprint', volver);
+    setTimeout(function(){ window.print(); }, 250);
+  });
+}
 var FA_CONDICIONES = ['Contado', 'Transferencia bancaria', 'Otros medios de pago electrónico', 'Tarjeta de débito', 'Tarjeta de crédito', 'Cuenta corriente', 'Cheque', 'Otra'];
 function faNumero(f){ return ('0000' + f.pto_vta).slice(-4) + '-' + ('00000000' + f.numero).slice(-8); }
 function faCuitOk(c){
@@ -7905,7 +8021,7 @@ function aplicarDelta(actual, d){
   (d.deletes || []).forEach(k => { if(conFactura(mapa[String(k)])) return; delete mapa[String(k)]; });
   (d.upserts || []).forEach(r => {
     const k = String(r[key]); if(!(k in mapa)) orden.push(k);
-    if(key === 'numero' && conFactura(mapa[k])){ r.factura = mapa[k].factura; delete r.factura_pendiente; }
+    if((key === 'numero' || key === 'id') && conFactura(mapa[k])){ r.factura = mapa[k].factura; delete r.factura_pendiente; }
     mapa[k] = r;
   });
   return orden.filter(k => k in mapa).map(k => mapa[k]);
@@ -8165,7 +8281,7 @@ function puedeEscribir(nivel, tabla){
   if(esAdminNivel(nivel)) return true;
   return TABLAS_TODOS.indexOf(tabla) > -1;
 }
-const CLAVES_SRV = { presupuestos: 'numero', caja: 'id', prov_movs: 'id', recordatorios: 'id', productos: 'id', clientes: 'id' };
+const CLAVES_SRV = { facturas_libres: 'id', presupuestos: 'numero', caja: 'id', prov_movs: 'id', recordatorios: 'id', productos: 'id', clientes: 'id' };
 app.post('/api/db/delta', requerirAuth, async (req, res) => {
   try {
     if(String(req.headers['x-protocolo'] || '') !== PROTOCOLO) return res.status(426).json({ error: 'Hay una versión nueva del sistema. Recargá la página con Ctrl+Shift+R.', version: true });
@@ -8319,6 +8435,60 @@ app.post('/api/factura-a', requerirAuth, async (req, res) => {
     res.json(out);
   } catch(e){
     console.error('Factura A error:', e.message);
+    res.status(e.status || (e.configuracion ? 503 : 422)).json({ error: e.message, sin_confirmar: e.sin_confirmar || undefined });
+  }
+});
+
+app.post('/api/factura-a-libre', requerirAuth, async (req, res) => {
+  try {
+    if(String(req.headers['x-protocolo'] || '') !== PROTOCOLO) return res.status(426).json({ error: 'Hay una versión nueva del sistema. Recargá la página con Ctrl+Shift+R.', version: true });
+    if(!esAdminNivel(req.user.nivel)) throw errHttp(403, 'Solo el administrador puede facturar');
+    const b = req.body || {}, pct = Number(b.iva_pct), incluido = !!b.iva_incluido;
+    const CONDS = ['Contado', 'Transferencia bancaria', 'Otros medios de pago electrónico', 'Tarjeta de débito', 'Tarjeta de crédito', 'Cuenta corriente', 'Cheque', 'Otra'];
+    const condVenta = CONDS.indexOf(b.cond_venta) >= 0 ? b.cond_venta : 'Contado';
+    if(pct !== 21 && pct !== 10.5) throw errHttp(400, 'Elegí la alícuota de IVA (21 % o 10,5 %)');
+    const intento = String(b.intento || '').replace(/[^A-Za-z0-9]/g, '').slice(0, 40);
+    if(!intento) throw errHttp(400, 'Falta el identificador del intento');
+    const r2 = n => Math.round((n + Number.EPSILON) * 100) / 100;
+    const lineas = (Array.isArray(b.lineas) ? b.lineas : []).slice(0, 40).map(l => ({ nombre: String((l && l.nombre) || '').trim().slice(0, 120), cant: Number(l && l.cant), precio: Number(l && l.precio) }));
+    if(!lineas.length || lineas.some(l => !l.nombre || !(l.cant > 0) || !(l.precio > 0))) throw errHttp(400, 'Cada renglón necesita concepto, cantidad y precio mayores a cero');
+    let out = null;
+    await conLock(async () => {
+      const libres = (await leerTabla('facturas_libres')) || [];
+      const ex = libres.find(x => x && x.id === intento);
+      if(ex && ex.factura && ex.factura.cae){ out = { registro: ex, ya: true }; return; }
+      const clientes = (await leerTabla('clientes')) || [];
+      const c = clientes.find(x => x && String(x.id) === String(b.cliente_id));
+      if(!c) throw errHttp(400, 'No encontré al cliente. Cargalo en Clientes con su CUIT y condición de IVA.');
+      if(!cuitValido(c.cuit)) throw errHttp(400, 'El CUIT de ' + c.nombre + ' no es válido o está vacío. Corregilo en Clientes.');
+      if(c.iva !== 'Responsable Inscripto' && c.iva !== 'Monotributista') throw errHttp(400, 'La condición de IVA de ' + c.nombre + ' es "' + (c.iva || 'sin cargar') + '". La Factura A se emite a Responsables Inscriptos o Monotributistas.');
+      const base = r2(lineas.reduce((s, l) => s + l.cant * l.precio, 0));
+      if(!(base > 0)) throw errHttp(400, 'El importe es cero');
+      let neto, iva, total;
+      if(incluido){ total = base; neto = r2(total / (1 + pct / 100)); iva = r2(total - neto); }
+      else { neto = base; iva = r2(neto * pct / 100); total = r2(neto + iva); }
+      const pend = ex && ex.factura_pendiente && ex.factura_pendiente.numero ? ex.factura_pendiente.numero : 0;
+      let r;
+      try { r = await arca.emitirFacturaA({ receptor: { cuit: c.cuit, cond_iva: c.iva }, fecha: hoyAR(), neto, iva, total, iva_pct: pct, reintentar_numero: pend }); }
+      catch(e){
+        if(e.sin_confirmar){
+          const pe = { id: intento, cliente_id: c.id, cliente: c.nombre, lineas, factura_pendiente: { numero: e.sin_confirmar, total, ts: Date.now() }, creado: new Date().toISOString() };
+          const i = libres.findIndex(x => x && x.id === intento); if(i >= 0) libres[i] = pe; else libres.push(pe);
+          await escribirTabla('facturas_libres', libres);
+        }
+        throw e;
+      }
+      const reg = { id: intento, cliente_id: c.id, cliente: c.nombre, lineas, creado: (ex && ex.creado) || new Date().toISOString(),
+        factura: { tipo: 'A', cbte_tipo: 1, pto_vta: r.pto_vta, numero: r.numero, cae: r.cae, cae_vto: r.cae_vto, fecha: r.fecha,
+          cuit: String(c.cuit).replace(/[^0-9]/g, ''), razon: c.nombre, cond_iva: c.iva, domicilio: c.dir || '', neto, iva, iva_pct: pct, total, iva_incluido: incluido, cond_venta: condVenta,
+          homologacion: arca.info().ambiente !== 'produccion', emitida: new Date().toISOString(), por: req.user.nombre || req.user.nivel } };
+      const i = libres.findIndex(x => x && x.id === intento); if(i >= 0) libres[i] = reg; else libres.push(reg);
+      await escribirTabla('facturas_libres', libres);
+      out = { registro: reg };
+    });
+    res.json(out);
+  } catch(e){
+    console.error('Factura A libre error:', e.message);
     res.status(e.status || (e.configuracion ? 503 : 422)).json({ error: e.message, sin_confirmar: e.sin_confirmar || undefined });
   }
 });

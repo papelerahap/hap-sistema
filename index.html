@@ -1316,7 +1316,7 @@ tr.pg-del .pg-in { text-decoration: line-through; color: var(--text3); }
     <h3>Agrupar una semana como un solo deudor</h3>
     <div style="font-size:13px;color:var(--text2);margin-bottom:10px">Elegí el grupo (o cualquier cliente) y las fechas, y tildá las boletas que querés juntar. Pasan a figurar en Deudores como una sola línea; cuando te pagan todo junto lo marcás una vez y quedan todas cobradas.</div>
     <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px">
-      <select id="agr-grupo" onchange="agruparGrupoCambio()" style="padding:6px 10px"><option value="G">Gloria (G)</option><option value="L" selected>Luis (L)</option><option value="E">Edgardo (E)</option><option value="*">Cualquier cliente (elijo yo)</option><option value="C">Elegir clientes (Narove, Pedro, etc.)</option></select>
+      <select id="agr-grupo" onchange="agruparGrupoCambio()" style="padding:6px 10px"><option value="G">Gloria (G)</option><option value="L" selected>Luis (L)</option><option value="E">Edgardo (E)</option><option value="preset:pedro">Pedro</option><option value="preset:cabana">Cabaña</option><option value="*">Cualquier cliente (elijo yo)</option></select>
       <label style="font-size:12px">Desde</label><input type="date" id="agr-desde" onchange="agruparPreview()" style="padding:6px 10px">
       <label style="font-size:12px">Hasta</label><input type="date" id="agr-hasta" onchange="agruparPreview()" style="padding:6px 10px">
     </div>
@@ -5115,12 +5115,28 @@ function abrirAgrupar(){
 }
 var agrSel = {};
 var agrClientes = {};
+function agrSinAcento(t){ return String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase(); }
+function agruparFechasEstado(){
+  var cod = document.getElementById('agr-grupo').value;
+  var cli = Object.keys(agrClientes).length > 0 && (cod === '*' || cod.indexOf('preset:') === 0);
+  document.getElementById('agr-desde').disabled = cli; document.getElementById('agr-hasta').disabled = cli;
+}
 function agruparGrupoCambio(){
-  var c = document.getElementById('agr-grupo').value === 'C';
-  document.getElementById('agr-clientes-box').style.display = c ? '' : 'none';
-  document.getElementById('agr-desde').disabled = c; document.getElementById('agr-hasta').disabled = c;
+  var cod = document.getElementById('agr-grupo').value, pre = cod.indexOf('preset:') === 0;
+  agrClientes = {}; agrSel = {};
+  document.getElementById('agr-clientes-box').style.display = (pre || cod === '*') ? '' : 'none';
+  document.getElementById('agr-cli-buscar').value = '';
+  if(pre){
+    var t = cod.slice(7);
+    db.presupuestos.forEach(function(p){
+      if(p.estado !== 'Pendiente' || !p.cliente || !p.cliente.nombre || saldoPendienteBoleta(p) <= 0.01) return;
+      if(p.cierre && (db.cierres || []).some(function(x){ return x.id === p.cierre && !x.pagado; })) return;
+      if(agrSinAcento(p.cliente.nombre).indexOf(t) >= 0) agrClientes[p.cliente.nombre] = true;
+    });
+  }
+  agruparFechasEstado();
   var nm = document.getElementById('agr-nombre'); if(!nm.dataset.manual) nm.value = '';
-  if(c) agruparClientesLista();
+  if(pre || cod === '*') agruparClientesLista();
   agruparPreview();
 }
 function agruparClientesLista(){
@@ -5138,14 +5154,15 @@ function agruparClientesLista(){
   }).join('');
   document.getElementById('agr-cli-lista').innerHTML = h || '<div style="color:var(--text3)">No hay clientes con deuda</div>';
 }
-function agruparClienteToggle(n, on){ if(on) agrClientes[n] = true; else delete agrClientes[n]; agrSel = {}; agruparPreview(); }
+function agruparClienteToggle(n, on){ if(on) agrClientes[n] = true; else delete agrClientes[n]; agrSel = {}; agruparFechasEstado(); agruparPreview(); }
 function agruparCandidatas(){
   var cod = document.getElementById('agr-grupo').value;
   var desde = document.getElementById('agr-desde').value, hasta = document.getElementById('agr-hasta').value;
   var r = { lista: [], sinEntregar: 0, extras: [], yaAgrupadas: [] };
+  var cli = Object.keys(agrClientes).length > 0 && (cod === '*' || cod.indexOf('preset:') === 0);
   db.presupuestos.forEach(function(p){
     if(p.estado !== 'Pendiente' || !p.cliente) return;
-    if(cod === 'C'){ if(!agrClientes[p.cliente.nombre]) return; }
+    if(cli){ if(!agrClientes[p.cliente.nombre]) return; }
     else if(cod !== '*' && (p.cliente.codigo || '').toUpperCase() !== cod) return;
     if(saldoPendienteBoleta(p) <= 0.01) return;
     if(p.cierre){
@@ -5154,7 +5171,7 @@ function agruparCandidatas(){
       return;
     }
     var f = fechaParaResumen(p);
-    if(cod === 'C'){
+    if(cli){
       if(p.impreso && !p.entregado){ r.sinEntregar++; r.extras.push({ p: p, motivo: 'impresa, todavía sin entregar' }); return; }
       r.lista.push(p); return;
     }
@@ -5174,7 +5191,7 @@ function agruparNombreAuto(){
   var cod = document.getElementById('agr-grupo').value;
   var desde = document.getElementById('agr-desde').value, hasta = document.getElementById('agr-hasta').value;
   var rango = (desde || hasta) ? cierreFechaCorta(desde) + ' al ' + cierreFechaCorta(hasta) : '';
-  if(cod === 'C'){ var ns = Object.keys(agrClientes); return ns.length ? 'Deudas juntas: ' + ns.join(' + ') : 'Deudas juntas'; }
+  if(Object.keys(agrClientes).length && (cod === '*' || cod.indexOf('preset:') === 0)){ var ns = Object.keys(agrClientes); return ns.length ? 'Deudas juntas: ' + ns.join(' + ') : 'Deudas juntas'; }
   return cod === '*' ? 'Deudas juntas ' + rango : CIERRE_GRUPOS[cod] + ' semana ' + rango;
 }
 function agruparToggle(num, on){ agrSel[num] = !!on; agruparPreview(); }
@@ -5214,7 +5231,7 @@ function confirmarAgrupar(){
   var nombre = (document.getElementById('agr-nombre').value || '').trim() || agruparNombreAuto();
   if(!db.cierres) db.cierres = [];
   var id = 'c' + Date.now();
-  db.cierres.push({ id: id, grupo: (cod === '*' || cod === 'C') ? '' : cod, nombre: nombre, desde: desde, hasta: hasta, creado: new Date().toISOString(), pagado: false });
+  db.cierres.push({ id: id, grupo: (cod === '*' || cod.indexOf('preset:') === 0) ? '' : cod, nombre: nombre, desde: desde, hasta: hasta, creado: new Date().toISOString(), pagado: false });
   r.lista.forEach(function(p){ p.cierre = id; });
   registrarActividad('presupuesto', 'Agrupó semana: ' + nombre, r.lista.length + ' boletas: ' + r.lista.map(function(p){ return '#' + p.numero; }).join(', '));
   guardar(); cerrarModales(); renderDeudores();

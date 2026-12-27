@@ -1316,9 +1316,13 @@ tr.pg-del .pg-in { text-decoration: line-through; color: var(--text3); }
     <h3>Agrupar una semana como un solo deudor</h3>
     <div style="font-size:13px;color:var(--text2);margin-bottom:10px">Elegí el grupo (o cualquier cliente) y las fechas, y tildá las boletas que querés juntar. Pasan a figurar en Deudores como una sola línea; cuando te pagan todo junto lo marcás una vez y quedan todas cobradas.</div>
     <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px">
-      <select id="agr-grupo" onchange="agruparPreview()" style="padding:6px 10px"><option value="G">Gloria (G)</option><option value="L" selected>Luis (L)</option><option value="E">Edgardo (E)</option><option value="*">Cualquier cliente (elijo yo)</option></select>
+      <select id="agr-grupo" onchange="agruparGrupoCambio()" style="padding:6px 10px"><option value="G">Gloria (G)</option><option value="L" selected>Luis (L)</option><option value="E">Edgardo (E)</option><option value="*">Cualquier cliente (elijo yo)</option><option value="C">Elegir clientes (Narove, Pedro, etc.)</option></select>
       <label style="font-size:12px">Desde</label><input type="date" id="agr-desde" onchange="agruparPreview()" style="padding:6px 10px">
       <label style="font-size:12px">Hasta</label><input type="date" id="agr-hasta" onchange="agruparPreview()" style="padding:6px 10px">
+    </div>
+    <div id="agr-clientes-box" style="display:none;margin-bottom:10px;border:1px solid var(--border);border-radius:8px;padding:8px">
+      <input type="text" id="agr-cli-buscar" placeholder="Buscar cliente…" oninput="agruparClientesLista()" style="width:100%;padding:6px 10px;margin-bottom:6px">
+      <div id="agr-cli-lista" style="max-height:22vh;overflow:auto;font-size:13px"></div>
     </div>
     <div style="margin-bottom:10px"><input type="text" id="agr-nombre" placeholder="Nombre del deudor (se completa solo, podés cambiarlo)" oninput="this.dataset.manual='1'" style="width:100%;padding:6px 10px"></div>
     <div id="agr-resumen" style="font-size:13px;font-weight:600;margin-bottom:8px"></div>
@@ -5100,20 +5104,49 @@ function abrirAgrupar(){
   document.getElementById('agr-desde').value = fechaISO(lunes);
   document.getElementById('agr-hasta').value = fechaISO(viernes);
   document.getElementById('agr-grupo').value = 'L';
-  agrSel = {};
+  agrSel = {}; agrClientes = {};
+  document.getElementById('agr-clientes-box').style.display = 'none';
+  document.getElementById('agr-desde').disabled = false; document.getElementById('agr-hasta').disabled = false;
+  document.getElementById('agr-cli-buscar').value = '';
   var nm = document.getElementById('agr-nombre'); nm.value = ''; nm.dataset.manual = '';
   document.getElementById('agr-todos').checked = true;
   agruparPreview();
   document.getElementById('modal-agrupar').classList.add('open');
 }
 var agrSel = {};
+var agrClientes = {};
+function agruparGrupoCambio(){
+  var c = document.getElementById('agr-grupo').value === 'C';
+  document.getElementById('agr-clientes-box').style.display = c ? '' : 'none';
+  document.getElementById('agr-desde').disabled = c; document.getElementById('agr-hasta').disabled = c;
+  var nm = document.getElementById('agr-nombre'); if(!nm.dataset.manual) nm.value = '';
+  if(c) agruparClientesLista();
+  agruparPreview();
+}
+function agruparClientesLista(){
+  var q = (document.getElementById('agr-cli-buscar').value || '').toLowerCase();
+  var mapa = {};
+  db.presupuestos.forEach(function(p){
+    if(p.estado !== 'Pendiente' || !p.cliente || !p.cliente.nombre) return;
+    var s = saldoPendienteBoleta(p); if(s <= 0.01) return;
+    if(p.cierre && (db.cierres || []).some(function(x){ return x.id === p.cierre && !x.pagado; })) return;
+    var m = mapa[p.cliente.nombre] || (mapa[p.cliente.nombre] = { n: 0, t: 0 });
+    m.n++; m.t += s;
+  });
+  var h = Object.keys(mapa).sort(function(a, b){ return a.localeCompare(b, 'es'); }).filter(function(n){ return !q || n.toLowerCase().indexOf(q) >= 0; }).map(function(n){
+    return '<label style="display:flex;gap:8px;align-items:center;padding:3px 0"><input type="checkbox" ' + (agrClientes[n] ? 'checked ' : '') + 'onchange="agruparClienteToggle(this.dataset.n,this.checked)" data-n="' + ctbEsc(n).split('"').join('&quot;') + '"> <span style="flex:1">' + ctbEsc(n) + '</span><span style="color:var(--text3)">' + mapa[n].n + ' boleta' + (mapa[n].n !== 1 ? 's' : '') + ' · $' + fmt(mapa[n].t) + '</span></label>';
+  }).join('');
+  document.getElementById('agr-cli-lista').innerHTML = h || '<div style="color:var(--text3)">No hay clientes con deuda</div>';
+}
+function agruparClienteToggle(n, on){ if(on) agrClientes[n] = true; else delete agrClientes[n]; agrSel = {}; agruparPreview(); }
 function agruparCandidatas(){
   var cod = document.getElementById('agr-grupo').value;
   var desde = document.getElementById('agr-desde').value, hasta = document.getElementById('agr-hasta').value;
   var r = { lista: [], sinEntregar: 0, extras: [], yaAgrupadas: [] };
   db.presupuestos.forEach(function(p){
     if(p.estado !== 'Pendiente' || !p.cliente) return;
-    if(cod !== '*' && (p.cliente.codigo || '').toUpperCase() !== cod) return;
+    if(cod === 'C'){ if(!agrClientes[p.cliente.nombre]) return; }
+    else if(cod !== '*' && (p.cliente.codigo || '').toUpperCase() !== cod) return;
     if(saldoPendienteBoleta(p) <= 0.01) return;
     if(p.cierre){
       var cc = (db.cierres || []).find(function(x){ return x.id === p.cierre && !x.pagado; });
@@ -5121,6 +5154,10 @@ function agruparCandidatas(){
       return;
     }
     var f = fechaParaResumen(p);
+    if(cod === 'C'){
+      if(p.impreso && !p.entregado){ r.sinEntregar++; r.extras.push({ p: p, motivo: 'impresa, todavía sin entregar' }); return; }
+      r.lista.push(p); return;
+    }
     if(!f || (desde && f < desde) || (hasta && f > hasta)){ r.extras.push({ p: p, motivo: 'fecha ' + cierreFechaCorta(f) + ' (fuera del rango)' }); return; }
     if(p.impreso && !p.entregado){ r.sinEntregar++; r.extras.push({ p: p, motivo: 'impresa, todavía sin entregar' }); return; }
     r.lista.push(p);
@@ -5137,6 +5174,7 @@ function agruparNombreAuto(){
   var cod = document.getElementById('agr-grupo').value;
   var desde = document.getElementById('agr-desde').value, hasta = document.getElementById('agr-hasta').value;
   var rango = (desde || hasta) ? cierreFechaCorta(desde) + ' al ' + cierreFechaCorta(hasta) : '';
+  if(cod === 'C'){ var ns = Object.keys(agrClientes); return ns.length ? 'Deudas juntas: ' + ns.join(' + ') : 'Deudas juntas'; }
   return cod === '*' ? 'Deudas juntas ' + rango : CIERRE_GRUPOS[cod] + ' semana ' + rango;
 }
 function agruparToggle(num, on){ agrSel[num] = !!on; agruparPreview(); }
@@ -5176,7 +5214,7 @@ function confirmarAgrupar(){
   var nombre = (document.getElementById('agr-nombre').value || '').trim() || agruparNombreAuto();
   if(!db.cierres) db.cierres = [];
   var id = 'c' + Date.now();
-  db.cierres.push({ id: id, grupo: cod === '*' ? '' : cod, nombre: nombre, desde: desde, hasta: hasta, creado: new Date().toISOString(), pagado: false });
+  db.cierres.push({ id: id, grupo: (cod === '*' || cod === 'C') ? '' : cod, nombre: nombre, desde: desde, hasta: hasta, creado: new Date().toISOString(), pagado: false });
   r.lista.forEach(function(p){ p.cierre = id; });
   registrarActividad('presupuesto', 'Agrupó semana: ' + nombre, r.lista.length + ' boletas: ' + r.lista.map(function(p){ return '#' + p.numero; }).join(', '));
   guardar(); cerrarModales(); renderDeudores();
